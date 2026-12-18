@@ -20,8 +20,6 @@ import (
 	"github.com/tiponero/tiponero-core/static"
 )
 
-// Deps holds the shared dependencies of every HTTP handler. One struct keeps
-// the router readable as the feature set grows.
 type Deps struct {
 	DB                    *database.DB
 	Auth                  *auth.Service
@@ -131,7 +129,6 @@ func NewRouter(d Deps) *chi.Mux {
 		r.Get("/qr/{donationID}", widget.QRCode)
 	})
 
-	// Standalone payment pages serve transactions that have no widget.
 	r.Route("/pay", func(r chi.Router) {
 		r.Get("/{transactionID}", widget.StandalonePayment)
 		r.Get("/{transactionID}/status", widget.StandaloneStatus)

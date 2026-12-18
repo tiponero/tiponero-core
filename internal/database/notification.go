@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// SplitEvents turns the stored event list into a slice.
 func SplitEvents(events string) []string {
 	if strings.TrimSpace(events) == "" {
 		return nil
@@ -20,7 +19,6 @@ func SplitEvents(events string) []string {
 	return out
 }
 
-// JoinEvents stores an event list in the canonical form.
 func JoinEvents(events []string) string {
 	seen := make(map[string]bool, len(events))
 	out := make([]string, 0, len(events))
@@ -35,7 +33,6 @@ func JoinEvents(events []string) string {
 	return strings.Join(out, ",")
 }
 
-// Subscribes reports whether an endpoint wants the given event.
 func Subscribes(events, event string) bool {
 	for _, e := range SplitEvents(events) {
 		if e == event {
@@ -86,7 +83,6 @@ func (db *DB) ListWebhooks(userID string) ([]Webhook, error) {
 	return out, rows.Err()
 }
 
-// ListActiveWebhooks returns every active webhook for the user.
 func (db *DB) ListActiveWebhooks(userID string) ([]Webhook, error) {
 	rows, err := db.conn.Query(
 		`SELECT id, user_id, name, url, secret_enc, events, active, created_at, updated_at
@@ -220,7 +216,6 @@ func (db *DB) EnqueueDelivery(d *NotificationDelivery) error {
 	).Scan(&d.ID)
 }
 
-// DueDeliveries returns queued deliveries whose retry time has passed.
 func (db *DB) DueDeliveries(now int64, limit int) ([]NotificationDelivery, error) {
 	rows, err := db.conn.Query(
 		`SELECT id, user_id, kind, target_id, event, event_id, payload, status, attempts,
@@ -299,8 +294,6 @@ func (db *DB) ListDeliveries(userID string, limit int) ([]NotificationDelivery, 
 	return out, rows.Err()
 }
 
-// PruneDeliveries keeps the delivery log small: delivered rows older than the
-// cutoff are deleted. Failed rows stay for inspection.
 func (db *DB) PruneDeliveries(cutoff int64) error {
 	_, err := db.conn.Exec(
 		`DELETE FROM notification_delivery WHERE status = ? AND delivered_at > 0 AND delivered_at < ?`,
@@ -309,7 +302,6 @@ func (db *DB) PruneDeliveries(cutoff int64) error {
 	return err
 }
 
-// DeliveryCounts returns pending and failed totals for the admin summary.
 func (db *DB) DeliveryCounts(userID string) (pending, failed int, err error) {
 	err = db.conn.QueryRow(
 		`SELECT

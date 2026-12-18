@@ -32,8 +32,6 @@ const (
 	deliveryLogAge = 7 * 24 * time.Hour
 )
 
-// retrySchedule holds the delay before each retry. The first entry is the
-// delay after the first failed attempt.
 var retrySchedule = []time.Duration{
 	10 * time.Second,
 	1 * time.Minute,
@@ -154,7 +152,7 @@ func (w *DeliveryWorker) deliver(d database.NotificationDelivery) (int, error) {
 	}
 
 	switch d.Kind {
-	case "webhook":
+	case database.DeliveryKindWebhook:
 		hook, err := w.db.GetWebhook(d.TargetID, d.UserID)
 		if err != nil {
 			return 0, fmt.Errorf("load webhook: %w", err)
@@ -165,7 +163,7 @@ func (w *DeliveryWorker) deliver(d database.NotificationDelivery) (int, error) {
 		}
 		return w.sendWebhook(hook.URL, secret, event, d.Payload, d.ID)
 
-	case "channel":
+	case database.DeliveryKindChannel:
 		channel, err := w.db.GetChannel(d.TargetID, d.UserID)
 		if err != nil {
 			return 0, fmt.Errorf("load channel: %w", err)

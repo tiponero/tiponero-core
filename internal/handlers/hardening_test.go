@@ -35,7 +35,8 @@ func createTxThroughAPI(t *testing.T, h *APIHandler, userID, body string) map[st
 
 func TestCreateTransactionInheritsWidgetConfirmations(t *testing.T) {
 	h, db, user, widget := newAPITestHandler(t)
-	widget.Confirmations = 0
+	zero := 0
+	widget.Confirmations = &zero
 	if err := db.UpdateWidget(widget); err != nil {
 		t.Fatalf("UpdateWidget: %v", err)
 	}
@@ -49,14 +50,15 @@ func TestCreateTransactionInheritsWidgetConfirmations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTransaction: %v", err)
 	}
-	if tx.ConfirmationsRequired != 0 {
-		t.Fatalf("stored ConfirmationsRequired = %d, want 0", tx.ConfirmationsRequired)
+	if tx.ConfirmationsRequired == nil || *tx.ConfirmationsRequired != 0 {
+		t.Fatalf("stored ConfirmationsRequired = %v, want 0", tx.ConfirmationsRequired)
 	}
 }
 
 func TestCreateTransactionInheritsWidgetConfirmationsAboveGlobal(t *testing.T) {
 	h, db, user, widget := newAPITestHandler(t)
-	widget.Confirmations = 3
+	three := 3
+	widget.Confirmations = &three
 	if err := db.UpdateWidget(widget); err != nil {
 		t.Fatalf("UpdateWidget: %v", err)
 	}
@@ -69,7 +71,8 @@ func TestCreateTransactionInheritsWidgetConfirmationsAboveGlobal(t *testing.T) {
 
 func TestCreateTransactionExplicitConfirmationsOverrideWidget(t *testing.T) {
 	h, db, user, widget := newAPITestHandler(t)
-	widget.Confirmations = 5
+	five := 5
+	widget.Confirmations = &five
 	if err := db.UpdateWidget(widget); err != nil {
 		t.Fatalf("UpdateWidget: %v", err)
 	}
@@ -289,8 +292,8 @@ func TestAdminCreateWidgetPersistsNewFields(t *testing.T) {
 	if created == nil {
 		t.Fatal("widget was not created")
 	}
-	if created.Confirmations != 0 {
-		t.Fatalf("Confirmations = %d, want 0", created.Confirmations)
+	if created.Confirmations == nil || *created.Confirmations != 0 {
+		t.Fatalf("Confirmations = %v, want 0", created.Confirmations)
 	}
 	if created.GoalAmount != 1.5 || created.GoalCurrency != "XMR" {
 		t.Fatalf("goal = %v %s", created.GoalAmount, created.GoalCurrency)
@@ -336,8 +339,8 @@ func TestAdminCreatePaymentWidgetWithFiatPrice(t *testing.T) {
 	if created.PriceFiat != 12 || created.PriceCurrency != "EUR" || created.PresetAmounts != "" {
 		t.Fatalf("price = %v %s presets=%q", created.PriceFiat, created.PriceCurrency, created.PresetAmounts)
 	}
-	if created.Confirmations != 3 {
-		t.Fatalf("Confirmations = %d, want 3", created.Confirmations)
+	if created.Confirmations == nil || *created.Confirmations != 3 {
+		t.Fatalf("Confirmations = %v, want 3", created.Confirmations)
 	}
 }
 

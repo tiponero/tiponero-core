@@ -219,7 +219,7 @@ func (h *AdminHandler) TestWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.enqueueTest(userID, "webhook", hook.ID)
+	h.enqueueTest(userID, database.DeliveryKindWebhook, hook.ID)
 	h.renderNotifications(w, r, "", "Test delivery queued. Check the delivery log in a few seconds.")
 }
 
@@ -360,13 +360,11 @@ func (h *AdminHandler) TestChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.enqueueTest(userID, "channel", channel.ID)
+	h.enqueueTest(userID, database.DeliveryKindChannel, channel.ID)
 	h.renderNotifications(w, r, "", "Test message queued. Check the delivery log in a few seconds.")
 }
 
-// enqueueTest puts a synthetic event on the outbox so the operator can verify
-// an endpoint without waiting for a real payment.
-func (h *AdminHandler) enqueueTest(userID, kind, targetID string) {
+func (h *AdminHandler) enqueueTest(userID string, kind database.DeliveryKind, targetID string) {
 	now := time.Now().Unix()
 	tx := &database.Transaction{
 		ID:          "test-" + randomToken()[:8],
@@ -425,8 +423,6 @@ func validChannelType(kind string) bool {
 	return false
 }
 
-// channelConfigFromForm reads every channel field. Empty secret fields keep
-// the previous value so the operator does not have to paste a token again.
 func channelConfigFromForm(r *http.Request, existing services.ChannelConfig) services.ChannelConfig {
 	cfg := existing
 

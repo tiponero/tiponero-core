@@ -70,7 +70,7 @@ type widgetJSON struct {
 	Theme           string    `json:"theme"`
 	ShowStats       bool      `json:"show_stats"`
 	RedirectURL     string    `json:"redirect_url"`
-	Confirmations   int       `json:"confirmations"`
+	Confirmations   *int      `json:"confirmations"`
 	PriceFiat       float64   `json:"price_fiat"`
 	PriceCurrency   string    `json:"price_currency"`
 	GoalAmount      float64   `json:"goal_amount"`
@@ -129,7 +129,7 @@ type transactionJSON struct {
 	TxHash                string  `json:"tx_hash"`
 	Description           string  `json:"description"`
 	RedirectURL           string  `json:"redirect_url"`
-	ConfirmationsRequired int     `json:"confirmations_required"`
+	ConfirmationsRequired *int    `json:"confirmations_required"`
 	RemainingAmount       int64   `json:"remaining_amount"`
 	IsTest                bool    `json:"is_test"`
 	CreatedAt             int64   `json:"created_at"`
@@ -141,9 +141,6 @@ type transactionJSON struct {
 func toTransactionJSON(t *database.Transaction) transactionJSON {
 	xmr := strconv.FormatFloat(float64(t.Amount)/1e12, 'f', -1, 64)
 	received := t.ReceivedAmount
-	if received == 0 && t.Status == database.StatusConfirmed {
-		received = t.Amount
-	}
 	receivedXMR := strconv.FormatFloat(float64(received)/1e12, 'f', -1, 64)
 	return transactionJSON{
 		ID:                    t.ID,
@@ -303,17 +300,6 @@ func (h *APIHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if body.Name == "" {
-		apiError(w, http.StatusBadRequest, "name is required")
-		return
-	}
-	if body.RedirectURL != "" {
-		if err := validateEndpointURL(body.RedirectURL); err != nil {
-			apiError(w, http.StatusBadRequest, "redirect_url is not valid: "+err.Error())
-			return
-		}
-	}
-
 	mode := parseMode(body.Mode)
 
 	widget := &database.Widget{
@@ -326,94 +312,25 @@ func (h *APIHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 		PrimaryColor:    body.PrimaryColor,
 		Theme:           parseTheme(body.Theme),
 		RedirectURL:     body.RedirectURL,
-		Confirmations:   -1,
+		Confirmations:   body.Confirmations,
 		PriceFiat:       body.PriceFiat,
 		PriceCurrency:   body.PriceCurrency,
 		GoalAmount:      body.GoalAmount,
 		GoalCurrency:    body.GoalCurrency,
 		GoalDeadline:    body.GoalDeadline,
 	}
-
-	if body.Confirmations != nil {
-		widget.Confirmations = parseConfirmations(strconv.Itoa(*body.Confirmations))
-	}
-	widget.PriceCurrency = strings.ToUpper(strings.TrimSpace(widget.PriceCurrency))
-	if widget.PriceFiat > 0 {
-		if widget.PriceCurrency == "" {
-			widget.PriceCurrency = h.price.Currency()
-		}
-		if !services.IsSupportedCurrency(widget.PriceCurrency) {
-			apiError(w, http.StatusBadRequest, "unsupported price_currency")
-			return
-		}
-	} else {
-		widget.PriceCurrency = ""
-	}
-	widget.GoalCurrency = strings.ToUpper(strings.TrimSpace(widget.GoalCurrency))
-	if widget.GoalCurrency == "" {
-		widget.GoalCurrency = "XMR"
-	}
-	if widget.GoalAmount > 0 && widget.GoalCurrency != "XMR" && !services.IsSupportedCurrency(widget.GoalCurrency) {
-		apiError(w, http.StatusBadRequest, "unsupported goal_currency")
-		return
-	}
-	if widget.GoalAmount <= 0 {
-		widget.GoalCurrency = "XMR"
-		widget.GoalDeadline = 0
-	}
-
 	if body.ShowStats != nil {
 		widget.ShowStats = *body.ShowStats
 	} else {
 		widget.ShowStats = true
 	}
-
-	if widget.ButtonText == "" {
-		if mode == database.ModePayment {
-			widget.ButtonText = "Pay"
-		} else {
-			widget.ButtonText = "Donate"
-		}
+	if len(body.PresetAmounts) > 0 {
+		b, _ := json.Marshal(body.PresetAmounts)
+		widget.PresetAmounts = string(b)
 	}
-	if widget.CustomMessage == "" {
-		widget.CustomMessage = "Your support is appreciated!"
-	}
-	if widget.ThankYouMessage == "" {
-		if mode == database.ModePayment {
-			widget.ThankYouMessage = "Thank you for your payment!"
-		} else {
-			widget.ThankYouMessage = "Thank you for your donation!"
-		}
-	}
-	if widget.PrimaryColor == "" {
-		widget.PrimaryColor = "#ff6600"
-	} else if !validHexColor.MatchString(widget.PrimaryColor) {
-		apiError(w, http.StatusBadRequest, "invalid color format, expected #RRGGBB")
+	if err := normalizeWidget(widget, h.price.Currency()); err != nil {
+		apiError(w, http.StatusBadRequest, err.Error())
 		return
-	}
-
-	if mode == database.ModePayment {
-		if widget.PriceFiat > 0 {
-			widget.PresetAmounts = ""
-		} else {
-			if len(body.PresetAmounts) != 1 || body.PresetAmounts[0] <= 0 {
-				apiError(w, http.StatusBadRequest, "payment mode requires one preset amount or a price_fiat")
-				return
-			}
-			b, _ := json.Marshal(body.PresetAmounts)
-			widget.PresetAmounts = string(b)
-		}
-	} else if len(body.PresetAmounts) > 0 {
-		valid := make([]float64, 0, len(body.PresetAmounts))
-		for _, a := range body.PresetAmounts {
-			if a > 0 {
-				valid = append(valid, a)
-			}
-		}
-		if len(valid) > 0 {
-			b, _ := json.Marshal(valid)
-			widget.PresetAmounts = string(b)
-		}
 	}
 
 	widget.CreatedAt = time.Now().Unix()
@@ -463,24 +380,8 @@ func (h *APIHandler) UpdateWidget(w http.ResponseWriter, r *http.Request) {
 	if v, ok := body["preset_amounts"]; ok {
 		var amounts []float64
 		if json.Unmarshal(v, &amounts) == nil {
-			if existing.Mode == database.ModePayment {
-				if len(amounts) != 1 || amounts[0] <= 0 {
-					apiError(w, http.StatusBadRequest, "payment mode requires exactly one preset amount greater than zero")
-					return
-				}
-			}
-			valid := make([]float64, 0, len(amounts))
-			for _, a := range amounts {
-				if a > 0 {
-					valid = append(valid, a)
-				}
-			}
-			if len(valid) > 0 {
-				b, _ := json.Marshal(valid)
-				existing.PresetAmounts = string(b)
-			} else {
-				existing.PresetAmounts = ""
-			}
+			b, _ := json.Marshal(amounts)
+			existing.PresetAmounts = string(b)
 		}
 	}
 	if v, ok := body["button_text"]; ok {
@@ -504,10 +405,6 @@ func (h *APIHandler) UpdateWidget(w http.ResponseWriter, r *http.Request) {
 	if v, ok := body["primary_color"]; ok {
 		var s string
 		if json.Unmarshal(v, &s) == nil {
-			if !validHexColor.MatchString(s) {
-				apiError(w, http.StatusBadRequest, "invalid color format, expected #RRGGBB")
-				return
-			}
 			existing.PrimaryColor = s
 		}
 	}
@@ -526,19 +423,13 @@ func (h *APIHandler) UpdateWidget(w http.ResponseWriter, r *http.Request) {
 	if v, ok := body["redirect_url"]; ok {
 		var s string
 		if json.Unmarshal(v, &s) == nil {
-			if s != "" {
-				if err := validateEndpointURL(s); err != nil {
-					apiError(w, http.StatusBadRequest, "redirect_url is not valid: "+err.Error())
-					return
-				}
-			}
 			existing.RedirectURL = s
 		}
 	}
 	if v, ok := body["confirmations"]; ok {
-		var n int
+		var n *int
 		if json.Unmarshal(v, &n) == nil {
-			existing.Confirmations = parseConfirmations(strconv.Itoa(n))
+			existing.Confirmations = n
 		}
 	}
 	if v, ok := body["price_fiat"]; ok {
@@ -572,40 +463,9 @@ func (h *APIHandler) UpdateWidget(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if existing.PriceFiat > 0 {
-		if existing.PriceCurrency == "" {
-			existing.PriceCurrency = h.price.Currency()
-		}
-		if !services.IsSupportedCurrency(existing.PriceCurrency) {
-			apiError(w, http.StatusBadRequest, "unsupported price_currency")
-			return
-		}
-		existing.PresetAmounts = ""
-	} else {
-		existing.PriceCurrency = ""
-	}
-	if existing.GoalAmount > 0 {
-		if existing.GoalCurrency == "" {
-			existing.GoalCurrency = "XMR"
-		}
-		if existing.GoalCurrency != "XMR" && !services.IsSupportedCurrency(existing.GoalCurrency) {
-			apiError(w, http.StatusBadRequest, "unsupported goal_currency")
-			return
-		}
-	} else {
-		existing.GoalCurrency = "XMR"
-		existing.GoalDeadline = 0
-	}
-
-	if existing.Mode == database.ModePayment && existing.PriceFiat <= 0 {
-		var amounts []float64
-		if existing.PresetAmounts != "" {
-			_ = json.Unmarshal([]byte(existing.PresetAmounts), &amounts)
-		}
-		if len(amounts) != 1 || amounts[0] <= 0 {
-			apiError(w, http.StatusBadRequest, "payment mode requires one preset amount or a price_fiat")
-			return
-		}
+	if err := normalizeWidget(existing, h.price.Currency()); err != nil {
+		apiError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	if err := h.db.UpdateWidget(existing); err != nil {

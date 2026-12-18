@@ -233,9 +233,6 @@ func (h *AdminHandler) ExportCSV(w http.ResponseWriter, r *http.Request) {
 			txType = "payment"
 		}
 		received := t.ReceivedAmount
-		if received == 0 && t.Status == database.StatusConfirmed {
-			received = t.Amount
-		}
 		_ = writer.Write([]string{
 			t.ID,
 			txType,
@@ -500,10 +497,6 @@ func (h *AdminHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.populateWidgetFromForm(widget, r); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if err := validateWidgetPrice(widget); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

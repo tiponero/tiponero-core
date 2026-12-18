@@ -50,13 +50,11 @@ templ Payment(tx *database.Transaction, widget *database.Widget, requiredConfirm
 		</div>
 		if widget.RedirectURL != "" {
 			<script>
-				// Warn user before closing during payment
 				window.__tiponeroBeforeUnload = function(e) {
 					e.preventDefault();
 					e.returnValue = '';
 				};
 				window.addEventListener('beforeunload', window.__tiponeroBeforeUnload);
-				// Remove warning when HTMX receives HX-Redirect (payment confirmed)
 				document.body.addEventListener('htmx:beforeOnLoad', function(evt) {
 					if (evt.detail.xhr && evt.detail.xhr.getResponseHeader('HX-Redirect')) {
 						window.removeEventListener('beforeunload', window.__tiponeroBeforeUnload);

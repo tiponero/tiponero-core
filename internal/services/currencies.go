@@ -15,8 +15,6 @@ var SupportedCurrencies = []string{
 	"ILS", "AED", "SAR", "QAR", "THB", "IDR", "MYR", "PHP", "VND",
 }
 
-// IsSupportedCurrency reports whether the code is one of the offered fiat
-// currencies. XMR is handled separately because it is not fiat.
 func IsSupportedCurrency(code string) bool {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	for _, c := range SupportedCurrencies {

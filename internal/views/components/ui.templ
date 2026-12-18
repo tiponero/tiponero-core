@@ -22,8 +22,6 @@ templ FormField(id, label, inputType, value, placeholder string, attrs templ.Att
 	@FormFieldNamed(id, id, label, inputType, value, placeholder, attrs)
 }
 
-// FormFieldNamed separates the DOM id from the submitted name. Repeated forms
-// on one page need unique ids but the same field names.
 templ FormFieldNamed(id, name, label, inputType, value, placeholder string, attrs templ.Attributes) {
 	<div class="space-y-1.5">
 		<label for={ id } class="text-xs font-mono uppercase tracking-widest text-on-surface-variant">{ label }</label>

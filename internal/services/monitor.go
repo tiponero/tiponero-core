@@ -69,8 +69,6 @@ func (m *PaymentMonitor) poll() {
 		return
 	}
 
-	// Recently confirmed rows stay under watch so a 0-conf payment that
-	// leaves the mempool can be reported as reverted.
 	candidates, err := m.db.GetRevertCandidates(time.Now().Add(-revertWindow).Unix())
 	if err != nil {
 		m.log.Error().Err(err).Msg("failed to get revert candidates")
@@ -230,7 +228,6 @@ func (m *PaymentMonitor) updateTransaction(tx database.Transaction, transfer tra
 	m.dispatcher.EmitAsync(updated, eventForStatus(newStatus), required)
 }
 
-// maybeRevert reports a 0-conf payment that left the mempool.
 func (m *PaymentMonitor) maybeRevert(tx database.Transaction) {
 	if tx.IsTest {
 		return
@@ -267,11 +264,9 @@ func (m *PaymentMonitor) maybeRevert(tx database.Transaction) {
 	m.dispatcher.EmitAsync(updated, database.EventPaymentReverted, 0)
 }
 
-// requiredFor returns the confirmation count for one transaction. A per-row
-// value of -1 means "use the global default"; 0 means 0-conf.
 func (m *PaymentMonitor) requiredFor(tx database.Transaction) int {
-	if tx.ConfirmationsRequired >= 0 {
-		return tx.ConfirmationsRequired
+	if tx.ConfirmationsRequired != nil {
+		return *tx.ConfirmationsRequired
 	}
 	return m.confirmations
 }
@@ -283,8 +278,6 @@ func resolveStatus(tx database.Transaction, transfer transferTotal, required int
 
 	switch {
 	case required <= 0:
-		// 0-conf: a mempool transfer is enough. The row stays reversible
-		// until the window in revertWindow passes.
 		return database.StatusConfirmed
 	case transfer.confirmations >= uint64(required):
 		return database.StatusConfirmed

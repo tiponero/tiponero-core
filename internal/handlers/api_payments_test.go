@@ -134,7 +134,7 @@ func TestCreateTransactionAcceptsZeroConf(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTransaction: %v", err)
 	}
-	if tx.ConfirmationsRequired != 0 {
-		t.Fatalf("ConfirmationsRequired = %d, want 0", tx.ConfirmationsRequired)
+	if tx.ConfirmationsRequired == nil || *tx.ConfirmationsRequired != 0 {
+		t.Fatalf("ConfirmationsRequired = %v, want 0", tx.ConfirmationsRequired)
 	}
 }

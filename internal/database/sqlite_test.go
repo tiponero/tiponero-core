@@ -89,15 +89,18 @@ func TestTransactionReceivedAmount(t *testing.T) {
 	}
 }
 
-func TestStatsFallBackToRequestedAmount(t *testing.T) {
-	db := newTestDB(t)
+func TestMigrationBackfillsLegacyReceivedAmount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := NewDB(path)
+	if err != nil {
+		t.Fatalf("NewDB: %v", err)
+	}
 	user, widget := seedUserAndWidget(t, db)
 	now := time.Now().Unix()
-
 	tx := &Transaction{
 		UserID:          user.ID,
 		WidgetID:        sql.NullString{String: widget.ID, Valid: true},
-		Subaddress:      "old-subaddress",
+		Subaddress:      "legacy-subaddress",
 		SubaddressIndex: 2,
 		Amount:          200,
 		Status:          StatusPending,
@@ -108,10 +111,26 @@ func TestStatsFallBackToRequestedAmount(t *testing.T) {
 	if err := db.CreateTransaction(tx); err != nil {
 		t.Fatalf("CreateTransaction: %v", err)
 	}
-	if err := db.UpdateTransactionStatus(tx.ID, StatusConfirmed, 10, "old-hash", 0); err != nil {
-		t.Fatalf("UpdateTransactionStatus: %v", err)
+	if _, err := db.conn.Exec(`UPDATE "transaction" SET status = 'confirmed', received_amount = 0 WHERE id = ?`, tx.ID); err != nil {
+		t.Fatalf("set legacy row: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
 	}
 
+	db, err = NewDB(path)
+	if err != nil {
+		t.Fatalf("NewDB reopen: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	got, err := db.GetTransaction(tx.ID)
+	if err != nil {
+		t.Fatalf("GetTransaction: %v", err)
+	}
+	if got.ReceivedAmount != 200 {
+		t.Fatalf("ReceivedAmount = %d, want 200 after backfill", got.ReceivedAmount)
+	}
 	stats, err := db.GetTransactionStats(user.ID)
 	if err != nil {
 		t.Fatalf("GetTransactionStats: %v", err)

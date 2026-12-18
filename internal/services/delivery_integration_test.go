@@ -202,7 +202,7 @@ func TestDispatcherOnlyQueuesSubscribedEvents(t *testing.T) {
 	dispatcher.Emit(testEventTx(user.ID), database.EventPaymentPartial, 10)
 
 	rows, _ := db.ListDeliveries(user.ID, 10)
-	if len(rows) != 1 || rows[0].Kind != "channel" {
+	if len(rows) != 1 || rows[0].Kind != database.DeliveryKindChannel {
 		t.Fatalf("partial event deliveries = %+v", rows)
 	}
 }

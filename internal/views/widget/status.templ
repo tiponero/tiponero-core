@@ -18,8 +18,6 @@ func confirmationPercent(confirmations, required int) int {
 	return percent
 }
 
-// statusURL returns the polling endpoint for a transaction. Widget payments
-// and standalone payment requests use different routes.
 func statusURL(tx *database.Transaction) string {
 	if tx.WidgetID.Valid {
 		return fmt.Sprintf("/widget/%s/donation/%s/status", tx.WidgetID.String, tx.ID)

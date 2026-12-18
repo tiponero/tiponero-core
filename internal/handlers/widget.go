@@ -137,7 +137,7 @@ func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request
 		IsPayment:             widget.Mode == database.ModePayment,
 		DonorName:             r.FormValue("donor_name"),
 		Note:                  r.FormValue("note"),
-		ConfirmationsRequired: required,
+		ConfirmationsRequired: &required,
 		Expiry:                h.transactionExpiry,
 	})
 	if err != nil {
@@ -269,8 +269,6 @@ func (h *WidgetHandler) Badge(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// goalProgress converts a donation goal into piconero so the widget can draw a
-// progress bar. A goal in fiat uses the current rate.
 func (h *WidgetHandler) goalProgress(widget *database.Widget) (reached, target int64, label string) {
 	if widget.GoalAmount <= 0 {
 		return 0, 0, ""

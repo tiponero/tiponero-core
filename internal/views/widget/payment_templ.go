@@ -141,7 +141,7 @@ func Payment(tx *database.Transaction, widget *database.Widget, requiredConfirma
 				return templ_7745c5c3_Err
 			}
 			if widget.RedirectURL != "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "<script>\n\t\t\t\t// Warn user before closing during payment\n\t\t\t\twindow.__tiponeroBeforeUnload = function(e) {\n\t\t\t\t\te.preventDefault();\n\t\t\t\t\te.returnValue = '';\n\t\t\t\t};\n\t\t\t\twindow.addEventListener('beforeunload', window.__tiponeroBeforeUnload);\n\t\t\t\t// Remove warning when HTMX receives HX-Redirect (payment confirmed)\n\t\t\t\tdocument.body.addEventListener('htmx:beforeOnLoad', function(evt) {\n\t\t\t\t\tif (evt.detail.xhr && evt.detail.xhr.getResponseHeader('HX-Redirect')) {\n\t\t\t\t\t\twindow.removeEventListener('beforeunload', window.__tiponeroBeforeUnload);\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t</script>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "<script>\n\t\t\t\twindow.__tiponeroBeforeUnload = function(e) {\n\t\t\t\t\te.preventDefault();\n\t\t\t\t\te.returnValue = '';\n\t\t\t\t};\n\t\t\t\twindow.addEventListener('beforeunload', window.__tiponeroBeforeUnload);\n\t\t\t\tdocument.body.addEventListener('htmx:beforeOnLoad', function(evt) {\n\t\t\t\t\tif (evt.detail.xhr && evt.detail.xhr.getResponseHeader('HX-Redirect')) {\n\t\t\t\t\t\twindow.removeEventListener('beforeunload', window.__tiponeroBeforeUnload);\n\t\t\t\t\t}\n\t\t\t\t});\n\t\t\t</script>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

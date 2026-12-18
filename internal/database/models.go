@@ -17,13 +17,13 @@ type User struct {
 type TransactionStatus string
 
 const (
-	StatusPending        TransactionStatus = "pending"
-	StatusMempool        TransactionStatus = "mempool"
-	StatusConfirming     TransactionStatus = "confirming"
-	StatusPartial      TransactionStatus = "partial"
-	StatusConfirmed      TransactionStatus = "confirmed"
-	StatusReverted       TransactionStatus = "reverted"
-	StatusExpired        TransactionStatus = "expired"
+	StatusPending    TransactionStatus = "pending"
+	StatusMempool    TransactionStatus = "mempool"
+	StatusConfirming TransactionStatus = "confirming"
+	StatusPartial    TransactionStatus = "partial"
+	StatusConfirmed  TransactionStatus = "confirmed"
+	StatusReverted   TransactionStatus = "reverted"
+	StatusExpired    TransactionStatus = "expired"
 )
 
 // Terminal reports whether no further payment state change is expected.
@@ -63,9 +63,7 @@ type Transaction struct {
 	ExpiresAt       int64
 	RevertedAt      int64
 
-	// ConfirmationsRequired overrides the global value when >= 0.
-	// Zero means a mempool payment is enough (0-conf).
-	ConfirmationsRequired int
+	ConfirmationsRequired *int
 	IsTest                bool
 }
 
@@ -123,16 +121,11 @@ type Widget struct {
 	CreatedAt       int64
 	UpdatedAt       int64
 
-	// Confirmations overrides the global confirmation count when >= 0.
-	// Zero means a mempool payment is enough (0-conf).
-	Confirmations int
+	Confirmations *int
 
-	// PriceFiat makes the payment amount a fiat price. The XMR amount is
-	// computed and locked when the transaction is created.
 	PriceFiat     float64
 	PriceCurrency string
 
-	// GoalAmount adds an optional donation progress target.
 	GoalAmount   float64
 	GoalCurrency string
 	GoalDeadline int64
@@ -166,18 +159,16 @@ type APIKey struct {
 	LastUsedAt int64
 }
 
-// Notification events. A webhook or channel subscribes to a subset.
 const (
-	EventPaymentCreated        = "payment.created"
-	EventPaymentMempool        = "payment.mempool"
-	EventPaymentPartial        = "payment.partial"
-	EventPaymentConfirming     = "payment.confirming"
-	EventPaymentConfirmed      = "payment.confirmed"
-	EventPaymentReverted       = "payment.reverted"
-	EventPaymentExpired        = "payment.expired"
+	EventPaymentCreated    = "payment.created"
+	EventPaymentMempool    = "payment.mempool"
+	EventPaymentPartial    = "payment.partial"
+	EventPaymentConfirming = "payment.confirming"
+	EventPaymentConfirmed  = "payment.confirmed"
+	EventPaymentReverted   = "payment.reverted"
+	EventPaymentExpired    = "payment.expired"
 )
 
-// AllEvents is the default subscription for a new endpoint.
 var AllEvents = []string{
 	EventPaymentCreated,
 	EventPaymentMempool,
@@ -212,6 +203,13 @@ type NotificationChannel struct {
 	UpdatedAt int64
 }
 
+type DeliveryKind string
+
+const (
+	DeliveryKindWebhook DeliveryKind = "webhook"
+	DeliveryKindChannel DeliveryKind = "channel"
+)
+
 type DeliveryStatus string
 
 const (
@@ -220,12 +218,10 @@ const (
 	DeliveryFailed    DeliveryStatus = "failed"
 )
 
-// NotificationDelivery is one queued webhook call or channel message.
-// The outbox lives in the database so a restart does not lose events.
 type NotificationDelivery struct {
 	ID           string
 	UserID       string
-	Kind         string // webhook | channel
+	Kind         DeliveryKind
 	TargetID     string
 	Event        string
 	EventID      string

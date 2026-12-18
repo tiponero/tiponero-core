@@ -11,11 +11,8 @@ import (
 	"github.com/tiponero/tiponero-core/internal/auth"
 	"github.com/tiponero/tiponero-core/internal/database"
 	"github.com/tiponero/tiponero-core/internal/monero"
-	"github.com/tiponero/tiponero-core/internal/services"
 )
 
-// UpdateWidget edits every widget field from the admin panel. The API path and
-// this path write the same columns, so both must validate the same rules.
 func (h *AdminHandler) UpdateWidget(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 	id := r.PathValue("id")
@@ -30,10 +27,6 @@ func (h *AdminHandler) UpdateWidget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := validateWidgetPrice(widget); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 
 	if err := h.db.UpdateWidget(widget); err != nil {
 		h.log.Error().Err(err).Msg("failed to update widget")
@@ -44,17 +37,9 @@ func (h *AdminHandler) UpdateWidget(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/widgets?toast=updated", http.StatusSeeOther)
 }
 
-// populateWidgetFromForm reads every widget field from the admin form. Both
-// create and update use it so the two paths cannot drift apart.
 func (h *AdminHandler) populateWidgetFromForm(widget *database.Widget, r *http.Request) error {
-	name := strings.TrimSpace(r.FormValue("name"))
-	if name == "" {
-		return fmt.Errorf("widget name is required")
-	}
-
-	mode := parseMode(r.FormValue("mode"))
-	widget.Name = name
-	widget.Mode = mode
+	widget.Name = strings.TrimSpace(r.FormValue("name"))
+	widget.Mode = parseMode(r.FormValue("mode"))
 	widget.ButtonText = strings.TrimSpace(r.FormValue("button_text"))
 	widget.CustomMessage = strings.TrimSpace(r.FormValue("custom_message"))
 	widget.ThankYouMessage = strings.TrimSpace(r.FormValue("thank_you_message"))
@@ -62,35 +47,6 @@ func (h *AdminHandler) populateWidgetFromForm(widget *database.Widget, r *http.R
 	widget.Theme = parseTheme(r.FormValue("theme"))
 	widget.ShowStats = r.FormValue("show_stats") == "on"
 	widget.RedirectURL = strings.TrimSpace(r.FormValue("redirect_url"))
-	if widget.RedirectURL != "" {
-		if err := validateEndpointURL(widget.RedirectURL); err != nil {
-			return fmt.Errorf("redirect URL is not valid: %w", err)
-		}
-	}
-
-	if widget.ButtonText == "" {
-		if mode == database.ModePayment {
-			widget.ButtonText = "Pay"
-		} else {
-			widget.ButtonText = "Donate"
-		}
-	}
-	if widget.CustomMessage == "" {
-		widget.CustomMessage = "Your support is appreciated!"
-	}
-	if widget.ThankYouMessage == "" {
-		if mode == database.ModePayment {
-			widget.ThankYouMessage = "Thank you for your payment!"
-		} else {
-			widget.ThankYouMessage = "Thank you for your donation!"
-		}
-	}
-	if widget.PrimaryColor == "" {
-		widget.PrimaryColor = "#ff6600"
-	} else if !validHexColor.MatchString(widget.PrimaryColor) {
-		return fmt.Errorf("invalid color format, expected #RRGGBB")
-	}
-
 	widget.Confirmations = parseConfirmations(r.FormValue("confirmations"))
 
 	priceFiat, err := parseFloatField(r.FormValue("price_fiat"))
@@ -99,16 +55,6 @@ func (h *AdminHandler) populateWidgetFromForm(widget *database.Widget, r *http.R
 	}
 	widget.PriceFiat = priceFiat
 	widget.PriceCurrency = strings.ToUpper(strings.TrimSpace(r.FormValue("price_currency")))
-	if widget.PriceFiat > 0 {
-		if widget.PriceCurrency == "" {
-			widget.PriceCurrency = h.price.Currency()
-		}
-		if !services.IsSupportedCurrency(widget.PriceCurrency) {
-			return fmt.Errorf("unsupported currency")
-		}
-	} else {
-		widget.PriceCurrency = ""
-	}
 
 	goalAmount, err := parseFloatField(r.FormValue("goal_amount"))
 	if err != nil {
@@ -116,67 +62,23 @@ func (h *AdminHandler) populateWidgetFromForm(widget *database.Widget, r *http.R
 	}
 	widget.GoalAmount = goalAmount
 	widget.GoalCurrency = strings.ToUpper(strings.TrimSpace(r.FormValue("goal_currency")))
-	if widget.GoalCurrency == "" {
-		widget.GoalCurrency = "XMR"
-	}
-	if widget.GoalAmount > 0 && widget.GoalCurrency != "XMR" && !services.IsSupportedCurrency(widget.GoalCurrency) {
-		return fmt.Errorf("unsupported goal currency")
-	}
-	if widget.GoalAmount <= 0 {
-		widget.GoalCurrency = "XMR"
-		widget.GoalDeadline = 0
-	} else {
-		widget.GoalDeadline = parseDateField(r.FormValue("goal_deadline"))
-	}
+	widget.GoalDeadline = parseDateField(r.FormValue("goal_deadline"))
 
-	if mode == database.ModePayment {
-		if widget.PriceFiat > 0 {
-			widget.PresetAmounts = ""
-		} else {
+	if widget.Mode == database.ModePayment {
+		if widget.PriceFiat <= 0 {
 			price, err := parseFloatField(r.FormValue("payment_price"))
 			if err != nil || price <= 0 {
 				return fmt.Errorf("payment mode requires a price")
 			}
 			b, _ := json.Marshal([]float64{price})
 			widget.PresetAmounts = string(b)
+		} else {
+			widget.PresetAmounts = ""
 		}
-		return nil
+	} else {
+		widget.PresetAmounts = strings.TrimSpace(r.FormValue("preset_amounts"))
 	}
-
-	presetAmounts := r.FormValue("preset_amounts")
-	if presetAmounts == "" {
-		widget.PresetAmounts = ""
-		return nil
-	}
-	var amounts []float64
-	if err := json.Unmarshal([]byte(presetAmounts), &amounts); err != nil {
-		return fmt.Errorf("preset amounts must be a JSON array")
-	}
-	valid := make([]float64, 0, len(amounts))
-	for _, a := range amounts {
-		if a > 0 {
-			valid = append(valid, a)
-		}
-	}
-	b, _ := json.Marshal(valid)
-	widget.PresetAmounts = string(b)
-	return nil
-}
-
-// validateWidgetPrice keeps a payment widget from existing without a price.
-func validateWidgetPrice(widget *database.Widget) error {
-	if widget.Mode != database.ModePayment {
-		return nil
-	}
-	if widget.PriceFiat > 0 {
-		return nil
-	}
-	var amounts []float64
-	_ = json.Unmarshal([]byte(widget.PresetAmounts), &amounts)
-	if len(amounts) != 1 || amounts[0] <= 0 {
-		return fmt.Errorf("payment mode requires a price")
-	}
-	return nil
+	return normalizeWidget(widget, h.price.Currency())
 }
 
 // CreateViewOnlyWallet turns the settings page into a setup wizard. The
@@ -263,8 +165,6 @@ func (h *AdminHandler) CreateViewOnlyWallet(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusOK)
 }
 
-// MockPay marks a transaction as paid without touching the network. It only
-// works when MOCK_PAYMENTS=true, and the row is excluded from stats.
 func (h *AdminHandler) MockPay(w http.ResponseWriter, r *http.Request) {
 	if !h.mockPayments {
 		http.Error(w, "Mock payments are disabled", http.StatusNotFound)
@@ -309,21 +209,18 @@ func (h *AdminHandler) MockPay(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("/admin/transactions/%s?toast=mock", tx.ID), http.StatusSeeOther)
 }
 
-func parseConfirmations(raw string) int {
+func parseConfirmations(raw string) *int {
 	if raw == "" {
-		return -1
+		return nil
 	}
 	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return -1
-	}
-	if value < 0 {
-		return -1
+	if err != nil || value < 0 {
+		return nil
 	}
 	if value > 100 {
-		return 100
+		value = 100
 	}
-	return value
+	return &value
 }
 
 func parseFloatField(raw string) (float64, error) {

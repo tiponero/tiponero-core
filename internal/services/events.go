@@ -59,7 +59,6 @@ func xmrString(piconero int64) string {
 	return strconv.FormatFloat(float64(piconero)/1e12, 'f', -1, 64)
 }
 
-// BuildEvent converts a transaction row into an event payload.
 func BuildEvent(tx *database.Transaction, eventType string, requiredConfirmations int, hostURL string) Event {
 	remaining := tx.Amount - tx.ReceivedAmount
 	if remaining < 0 {
@@ -111,7 +110,6 @@ func BuildEvent(tx *database.Transaction, eventType string, requiredConfirmation
 	}
 }
 
-// Message renders a short human-readable line for chat and email channels.
 func (e Event) Message() string {
 	amount := e.Data.AmountXMR + " XMR"
 	if e.Data.Amount == 0 {
@@ -171,7 +169,6 @@ func NewDispatcher(db *database.DB, hostURL string, log zerolog.Logger) *Dispatc
 	return &Dispatcher{db: db, log: log.With().Str("component", "dispatcher").Logger(), hostURL: hostURL}
 }
 
-// Emit queues an event for every endpoint that subscribes to it.
 func (d *Dispatcher) Emit(tx *database.Transaction, eventType string, requiredConfirmations int) {
 	if d == nil || d.db == nil || tx == nil {
 		return
@@ -196,7 +193,7 @@ func (d *Dispatcher) Emit(tx *database.Transaction, eventType string, requiredCo
 		}
 		delivery := &database.NotificationDelivery{
 			UserID:      tx.UserID,
-			Kind:        "webhook",
+			Kind:        database.DeliveryKindWebhook,
 			TargetID:    w.ID,
 			Event:       eventType,
 			EventID:     event.ID,
@@ -220,7 +217,7 @@ func (d *Dispatcher) Emit(tx *database.Transaction, eventType string, requiredCo
 		}
 		delivery := &database.NotificationDelivery{
 			UserID:      tx.UserID,
-			Kind:        "channel",
+			Kind:        database.DeliveryKindChannel,
 			TargetID:    c.ID,
 			Event:       eventType,
 			EventID:     event.ID,
@@ -235,8 +232,6 @@ func (d *Dispatcher) Emit(tx *database.Transaction, eventType string, requiredCo
 	}
 }
 
-// EmitAsync runs Emit in the background so a slow database cannot stall the
-// payment monitor.
 func (d *Dispatcher) EmitAsync(tx *database.Transaction, eventType string, requiredConfirmations int) {
 	if d == nil {
 		return

@@ -69,9 +69,6 @@ func (c *Client) URL() string {
 	return c.url
 }
 
-// NormalizeRPCURL accepts both "http://host:port" and
-// "http://host:port/json_rpc". The client always appends /json_rpc, so the
-// suffix is removed when the operator pastes a full endpoint.
 func NormalizeRPCURL(raw string) string {
 	u := strings.TrimSpace(raw)
 	u = strings.TrimRight(u, "/")

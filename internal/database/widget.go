@@ -12,7 +12,7 @@ func (db *DB) CreateWidget(w *Widget) error {
 		 goal_amount, goal_currency, goal_deadline, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		w.UserID, w.Name, w.Mode, nullStr(w.PresetAmounts), w.ButtonText, w.CustomMessage, w.ThankYouMessage,
-		w.PrimaryColor, w.Theme, w.ShowStats, nullStr(w.RedirectURL), w.Confirmations, w.PriceFiat, w.PriceCurrency,
+		w.PrimaryColor, w.Theme, w.ShowStats, nullStr(w.RedirectURL), nullInt(w.Confirmations), w.PriceFiat, w.PriceCurrency,
 		w.GoalAmount, w.GoalCurrency, w.GoalDeadline, w.CreatedAt, w.UpdatedAt,
 	).Scan(&w.ID)
 }
@@ -36,10 +36,11 @@ func (db *DB) ListWidgets(userID string) ([]Widget, error) {
 	for rows.Next() {
 		w := Widget{}
 		var presetAmounts, redirectURL sql.NullString
+		var confirmations sql.NullInt64
 		err := rows.Scan(
 			&w.ID, &w.UserID, &w.Name, &w.Mode, &presetAmounts,
 			&w.ButtonText, &w.CustomMessage, &w.ThankYouMessage, &w.PrimaryColor, &w.Theme, &w.ShowStats, &redirectURL,
-			&w.Confirmations, &w.PriceFiat, &w.PriceCurrency,
+			&confirmations, &w.PriceFiat, &w.PriceCurrency,
 			&w.GoalAmount, &w.GoalCurrency, &w.GoalDeadline,
 			&w.CreatedAt, &w.UpdatedAt,
 		)
@@ -48,6 +49,7 @@ func (db *DB) ListWidgets(userID string) ([]Widget, error) {
 		}
 		w.PresetAmounts = presetAmounts.String
 		w.RedirectURL = redirectURL.String
+		w.Confirmations = intPtr(confirmations)
 		widgets = append(widgets, w)
 	}
 	return widgets, rows.Err()
@@ -68,7 +70,7 @@ func (db *DB) UpdateWidget(w *Widget) error {
 		 WHERE id = ? AND user_id = ?`,
 		w.Name, w.Mode, nullStr(w.PresetAmounts), w.ButtonText, w.CustomMessage,
 		w.ThankYouMessage, w.PrimaryColor, w.Theme, w.ShowStats, nullStr(w.RedirectURL),
-		w.Confirmations, w.PriceFiat, w.PriceCurrency, w.GoalAmount, w.GoalCurrency, w.GoalDeadline,
+		nullInt(w.Confirmations), w.PriceFiat, w.PriceCurrency, w.GoalAmount, w.GoalCurrency, w.GoalDeadline,
 		w.UpdatedAt, w.ID, w.UserID,
 	)
 	return err
@@ -81,10 +83,11 @@ const widgetColumns = `id, user_id, name, mode, preset_amounts, button_text, cus
 func (db *DB) scanWidget(row *sql.Row) (*Widget, error) {
 	w := &Widget{}
 	var presetAmounts, redirectURL sql.NullString
+	var confirmations sql.NullInt64
 	err := row.Scan(
 		&w.ID, &w.UserID, &w.Name, &w.Mode, &presetAmounts,
 		&w.ButtonText, &w.CustomMessage, &w.ThankYouMessage, &w.PrimaryColor, &w.Theme, &w.ShowStats, &redirectURL,
-		&w.Confirmations, &w.PriceFiat, &w.PriceCurrency,
+		&confirmations, &w.PriceFiat, &w.PriceCurrency,
 		&w.GoalAmount, &w.GoalCurrency, &w.GoalDeadline,
 		&w.CreatedAt, &w.UpdatedAt,
 	)
@@ -93,5 +96,6 @@ func (db *DB) scanWidget(row *sql.Row) (*Widget, error) {
 	}
 	w.PresetAmounts = presetAmounts.String
 	w.RedirectURL = redirectURL.String
+	w.Confirmations = intPtr(confirmations)
 	return w, nil
 }

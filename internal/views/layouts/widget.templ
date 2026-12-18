@@ -15,7 +15,7 @@ func widgetDarkClass(theme database.WidgetTheme) string {
 	case database.ThemeLight:
 		return ""
 	default:
-		return "" // system handled by script below
+		return ""
 	}
 }
 
@@ -23,7 +23,6 @@ func isSystemTheme(theme database.WidgetTheme) bool {
 	return theme == database.ThemeSystem || theme == ""
 }
 
-// darkenHex scales each RGB channel of a hex color by factor (0-1).
 func darkenHex(hex string, factor float64) string {
 	hex = strings.TrimPrefix(hex, "#")
 	if len(hex) != 6 {

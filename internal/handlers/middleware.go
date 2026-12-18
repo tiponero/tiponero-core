@@ -49,8 +49,6 @@ func csrfCookie(secure bool) func(http.Handler) http.Handler {
 	}
 }
 
-// csrfProtect rejects a state-changing admin request that does not echo the
-// cookie value in the header or the form body.
 func csrfProtect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -87,10 +85,6 @@ func randomToken() string {
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
-
-// ---------------------------------------------------------------------------
-// Rate limiting
-// ---------------------------------------------------------------------------
 
 type rateBucket struct {
 	count int
@@ -136,8 +130,6 @@ func (l *rateLimiter) allow(key string, limit int, window time.Duration) bool {
 
 var globalLimiter = newRateLimiter()
 
-// rateLimit applies a small per-IP budget to the endpoints that can be abused:
-// login guessing, widget spam, and API floods.
 func rateLimit(trustProxy bool, log zerolog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

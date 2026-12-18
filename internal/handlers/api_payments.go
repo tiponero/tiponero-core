@@ -77,15 +77,17 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	confirmations := -1
+	var confirmations *int
 	if body.Confirmations != nil {
-		confirmations = *body.Confirmations
-		if confirmations < 0 || confirmations > 100 {
+		if *body.Confirmations < 0 || *body.Confirmations > 100 {
 			apiError(w, http.StatusUnprocessableEntity, "confirmations must be between 0 and 100")
 			return
 		}
+		value := *body.Confirmations
+		confirmations = &value
 	} else if widget != nil {
-		confirmations = widgetRequiredConfirmations(widget, h.requiredConfirmations)
+		required := widgetRequiredConfirmations(widget, h.requiredConfirmations)
+		confirmations = &required
 	}
 
 	expiry := h.transactionExpiry
@@ -172,7 +174,6 @@ func (h *APIHandler) resolveAmount(amount, amountXMR, amountFiat *float64, curre
 		return piconero, *amountFiat, code, nil
 	}
 
-	// No amount supplied. A payment widget keeps its configured price.
 	if widget != nil && widget.Mode == database.ModePayment {
 		if widget.PriceFiat > 0 {
 			code := widget.PriceCurrency
@@ -193,7 +194,6 @@ func (h *APIHandler) resolveAmount(amount, amountXMR, amountFiat *float64, curre
 		return preset, fiat, h.price.Currency(), nil
 	}
 
-	// A donation widget or a standalone request may be open-ended.
 	return 0, 0, "", nil
 }
 

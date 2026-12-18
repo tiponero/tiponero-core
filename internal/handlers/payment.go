@@ -12,8 +12,6 @@ import (
 	"github.com/tiponero/tiponero-core/internal/monero"
 )
 
-// paymentRequest holds everything needed to create one payment request. The
-// widget form and the REST API both build this and share the same code path.
 type paymentRequest struct {
 	UserID                string
 	Widget                *database.Widget
@@ -27,7 +25,7 @@ type paymentRequest struct {
 	RedirectURL           string
 	CallbackURL           string
 	Metadata              string
-	ConfirmationsRequired int
+	ConfirmationsRequired *int
 	Expiry                time.Duration
 	IsTest                bool
 }
@@ -50,10 +48,6 @@ func createPayment(db *database.DB, wallet *monero.ClientHolder, p paymentReques
 	if p.Expiry <= 0 {
 		p.Expiry = time.Hour
 	}
-	if p.ConfirmationsRequired < -1 {
-		p.ConfirmationsRequired = -1
-	}
-
 	now := time.Now()
 	tx := &database.Transaction{
 		UserID:                p.UserID,
@@ -89,8 +83,6 @@ func createPayment(db *database.DB, wallet *monero.ClientHolder, p paymentReques
 	return tx, nil
 }
 
-// remainingAmount returns what the payer still owes. A zero requested amount
-// (an open donation) never has a remainder.
 func remainingAmount(tx *database.Transaction) int64 {
 	if tx.Amount <= 0 {
 		return 0
@@ -102,19 +94,16 @@ func remainingAmount(tx *database.Transaction) int64 {
 	return remaining
 }
 
-// requiredConfirmationsFor resolves the per-transaction override against the
-// global default.
 func requiredConfirmationsFor(tx *database.Transaction, global int) int {
-	if tx.ConfirmationsRequired >= 0 {
-		return tx.ConfirmationsRequired
+	if tx.ConfirmationsRequired != nil {
+		return *tx.ConfirmationsRequired
 	}
 	return global
 }
 
-// widgetRequiredConfirmations resolves the per-widget override.
 func widgetRequiredConfirmations(w *database.Widget, global int) int {
-	if w != nil && w.Confirmations >= 0 {
-		return w.Confirmations
+	if w != nil && w.Confirmations != nil {
+		return *w.Confirmations
 	}
 	return global
 }

@@ -16,7 +16,7 @@ func (db *DB) CreateTransaction(t *Transaction) error {
 		t.Amount, t.ReceivedAmount, t.FiatAmount, nullStr(t.FiatCurrency), t.Status, t.Confirmations,
 		t.IsPayment, nullStr(t.DonorName), nullStr(t.Note), nullStr(t.TxHash),
 		nullStr(t.Description), nullStr(t.RedirectURL), nullStr(t.CallbackURL), nullStr(t.Metadata),
-		t.ConfirmationsRequired, t.IsTest,
+		nullInt(t.ConfirmationsRequired), t.IsTest,
 		t.CreatedAt, t.UpdatedAt, t.ConfirmedAt, t.ExpiresAt, t.RevertedAt,
 	).Scan(&t.ID)
 }
@@ -170,7 +170,7 @@ func (db *DB) GetTransactionStats(userID string) (*TransactionStats, error) {
 	stats := &TransactionStats{}
 
 	err := db.conn.QueryRow(
-		`SELECT COUNT(*), COALESCE(SUM(`+effectiveAmount+`), 0)
+		`SELECT COUNT(*), COALESCE(SUM(received_amount), 0)
 		 FROM "transaction" WHERE user_id = ? AND status = ? AND is_test = 0`,
 		userID, StatusConfirmed,
 	).Scan(&stats.TotalTransactions, &stats.TotalAmount)
@@ -187,7 +187,7 @@ func (db *DB) GetTransactionStats(userID string) (*TransactionStats, error) {
 	}
 
 	err = db.conn.QueryRow(
-		`SELECT COUNT(*), COALESCE(SUM(`+effectiveAmount+`), 0)
+		`SELECT COUNT(*), COALESCE(SUM(received_amount), 0)
 		 FROM "transaction" WHERE user_id = ? AND status = ? AND confirmed_at >= ? AND is_test = 0`,
 		userID, StatusConfirmed, todayStart,
 	).Scan(&stats.TodayCount, &stats.TodayAmount)
@@ -201,7 +201,7 @@ func (db *DB) GetTransactionStats(userID string) (*TransactionStats, error) {
 func (db *DB) GetWidgetStats(widgetID string) (*WidgetStats, error) {
 	stats := &WidgetStats{}
 	err := db.conn.QueryRow(
-		`SELECT COUNT(*), COALESCE(SUM(`+effectiveAmount+`), 0)
+		`SELECT COUNT(*), COALESCE(SUM(received_amount), 0)
 		 FROM "transaction" WHERE widget_id = ? AND status = ? AND is_test = 0`,
 		widgetID, StatusConfirmed,
 	).Scan(&stats.TotalTransactions, &stats.TotalAmount)
@@ -211,29 +211,12 @@ func (db *DB) GetWidgetStats(widgetID string) (*WidgetStats, error) {
 	return stats, nil
 }
 
-// GetWidgetConfirmedTotal returns the confirmed total in piconero, used by a
-// donation goal. Test transactions never count.
 func (db *DB) GetWidgetConfirmedTotal(widgetID string) (int64, error) {
 	var total int64
 	err := db.conn.QueryRow(
-		`SELECT COALESCE(SUM(`+effectiveAmount+`), 0)
+		`SELECT COALESCE(SUM(received_amount), 0)
 		 FROM "transaction" WHERE widget_id = ? AND status = ? AND is_test = 0`,
 		widgetID, StatusConfirmed,
-	).Scan(&total)
-	return total, err
-}
-
-// GetWidgetConfirmedTotalSince limits a goal to transactions confirmed after a
-// deadline start. A zero since value counts every confirmed transaction.
-func (db *DB) GetWidgetConfirmedTotalSince(widgetID string, since int64) (int64, error) {
-	if since <= 0 {
-		return db.GetWidgetConfirmedTotal(widgetID)
-	}
-	var total int64
-	err := db.conn.QueryRow(
-		`SELECT COALESCE(SUM(`+effectiveAmount+`), 0)
-		 FROM "transaction" WHERE widget_id = ? AND status = ? AND is_test = 0 AND confirmed_at >= ?`,
-		widgetID, StatusConfirmed, since,
 	).Scan(&total)
 	return total, err
 }
@@ -242,11 +225,6 @@ const transactionColumns = `id, user_id, widget_id, subaddress, subaddress_index
 	amount, received_amount, fiat_amount, fiat_currency, status, confirmations,
 	is_payment, donor_name, note, tx_hash, description, redirect_url, callback_url, metadata,
 	confirmations_required, is_test, created_at, updated_at, confirmed_at, expires_at, reverted_at`
-
-// effectiveAmount uses the received amount when the monitor recorded one.
-// Rows confirmed by an older version have received_amount = 0, so the
-// requested amount is the best available value.
-const effectiveAmount = `COALESCE(NULLIF(received_amount, 0), amount)`
 
 type scannable interface {
 	Scan(dest ...any) error
@@ -264,18 +242,20 @@ func scanTransaction(row scannable) (*Transaction, error) {
 	t := &Transaction{}
 	var fiatCurrency, donorName, note, txHash sql.NullString
 	var description, redirectURL, callbackURL, metadata sql.NullString
+	var confirmationsRequired sql.NullInt64
 	err := row.Scan(
 		&t.ID, &t.UserID, &t.WidgetID, &t.Subaddress, &t.SubaddressIndex,
 		&t.Amount, &t.ReceivedAmount, &t.FiatAmount, &fiatCurrency,
 		&t.Status, &t.Confirmations,
 		&t.IsPayment, &donorName, &note, &txHash,
 		&description, &redirectURL, &callbackURL, &metadata,
-		&t.ConfirmationsRequired, &t.IsTest,
+		&confirmationsRequired, &t.IsTest,
 		&t.CreatedAt, &t.UpdatedAt, &t.ConfirmedAt, &t.ExpiresAt, &t.RevertedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	t.ConfirmationsRequired = intPtr(confirmationsRequired)
 	t.FiatCurrency = fiatCurrency.String
 	t.DonorName = donorName.String
 	t.Note = note.String

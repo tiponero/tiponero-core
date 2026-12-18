@@ -23,7 +23,7 @@ func widgetDarkClass(theme database.WidgetTheme) string {
 	case database.ThemeLight:
 		return ""
 	default:
-		return "" // system handled by script below
+		return ""
 	}
 }
 
@@ -31,7 +31,6 @@ func isSystemTheme(theme database.WidgetTheme) bool {
 	return theme == database.ThemeSystem || theme == ""
 }
 
-// darkenHex scales each RGB channel of a hex color by factor (0-1).
 func darkenHex(hex string, factor float64) string {
 	hex = strings.TrimPrefix(hex, "#")
 	if len(hex) != 6 {
@@ -114,7 +113,7 @@ func WidgetPage(title string, theme database.WidgetTheme, primaryColor string) t
 		var templ_7745c5c3_Var4 string
 		templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.JoinStringErrs(title)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/layouts/widget.templ`, Line: 58, Col: 17}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/layouts/widget.templ`, Line: 57, Col: 17}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
 		if templ_7745c5c3_Err != nil {

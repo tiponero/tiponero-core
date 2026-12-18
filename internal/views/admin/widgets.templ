@@ -13,8 +13,6 @@ import (
 	"github.com/tiponero/tiponero-core/internal/views/layouts"
 )
 
-// confirmationOptions lists the confirmation counts the admin panel offers.
-// The global default is always present so it can be preselected.
 func confirmationOptions(global int) []int {
 	options := []int{0, 1, 2, 3, 5, 10, 15, 20, 30, 60}
 	found := false
@@ -31,12 +29,11 @@ func confirmationOptions(global int) []int {
 	return options
 }
 
-// effectiveConfirmations turns the stored -1 into the global default.
-func effectiveConfirmations(stored, global int) int {
-	if stored < 0 {
+func effectiveConfirmations(stored *int, global int) int {
+	if stored == nil {
 		return global
 	}
-	return stored
+	return *stored
 }
 
 templ Widgets(widgets []database.Widget, hostURL string, rpcStatus monero.ConnectionStatus, globalConfirmations int) {
@@ -399,7 +396,6 @@ templ widgetEditForm(w database.Widget, globalConfirmations int) {
 	</details>
 }
 
-// presetValue returns the single XMR preset for the payment price field.
 func presetValue(raw string) string {
 	var amounts []float64
 	if err := json.Unmarshal([]byte(raw), &amounts); err != nil || len(amounts) != 1 {
