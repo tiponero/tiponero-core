@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
 	"github.com/rs/zerolog"
 	"github.com/tiponero/tiponero-core/internal/auth"
 	"github.com/tiponero/tiponero-core/internal/database"
@@ -141,5 +142,76 @@ func TestTOTPFormRendersCSRFToken(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `name="csrf_token" value="`+cookie.Value+`"`) {
 		t.Fatalf("TOTP form does not contain the CSRF token")
+	}
+}
+
+func mergeCookies(groups ...[]*http.Cookie) []*http.Cookie {
+	byName := make(map[string]*http.Cookie)
+	for _, group := range groups {
+		for _, c := range group {
+			byName[c.Name] = c
+		}
+	}
+	out := make([]*http.Cookie, 0, len(byName))
+	for _, c := range byName {
+		out = append(out, c)
+	}
+	return out
+}
+
+func TestPasswordAndTOTPCompletesLogin(t *testing.T) {
+	const secret = "JBSWY3DPEHPK3PXP"
+	h := newAuthTestRouter(t, secret)
+	csrf, _ := getLogin(t, h)
+
+	loginForm := url.Values{
+		"username":   {"admin"},
+		"password":   {"correct horse"},
+		"csrf_token": {csrf.Value},
+	}
+	loginReq := httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(loginForm.Encode()))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginReq.AddCookie(&http.Cookie{Name: csrf.Name, Value: csrf.Value})
+	loginRec := httptest.NewRecorder()
+	h.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("POST /admin/login = %d, want 200 TOTP page", loginRec.Code)
+	}
+	if !strings.Contains(loginRec.Body.String(), "Two-Factor Authentication") {
+		t.Fatalf("response is not the TOTP page")
+	}
+	cookies := mergeCookies([]*http.Cookie{{Name: csrf.Name, Value: csrf.Value}}, loginRec.Result().Cookies())
+
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatalf("GenerateCode: %v", err)
+	}
+	totpForm := url.Values{"code": {code}, "csrf_token": {csrf.Value}}
+	totpReq := httptest.NewRequest(http.MethodPost, "/admin/login/totp", strings.NewReader(totpForm.Encode()))
+	totpReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range cookies {
+		totpReq.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	}
+	totpRec := httptest.NewRecorder()
+	h.ServeHTTP(totpRec, totpReq)
+	if totpRec.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/login/totp = %d, want 303; body = %s", totpRec.Code, totpRec.Body.String())
+	}
+	if totpRec.Header().Get("Location") != "/admin" {
+		t.Fatalf("TOTP redirect = %q, want /admin", totpRec.Header().Get("Location"))
+	}
+	cookies = mergeCookies(cookies, totpRec.Result().Cookies())
+
+	dashReq := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	for _, c := range cookies {
+		dashReq.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	}
+	dashRec := httptest.NewRecorder()
+	h.ServeHTTP(dashRec, dashReq)
+	if dashRec.Code != http.StatusOK {
+		t.Fatalf("GET /admin after TOTP = %d, want 200", dashRec.Code)
+	}
+	if !strings.Contains(dashRec.Body.String(), "Dashboard") {
+		t.Fatalf("dashboard did not render after TOTP login")
 	}
 }
