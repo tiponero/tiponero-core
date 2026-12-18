@@ -1,5 +1,5 @@
 {
-  description = "Tiponero - self-hosted Monero donation platform";
+  description = "Tiponero - self-hosted Monero payment engine";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
@@ -33,7 +33,7 @@
           subPackages = [ "cmd/tiponero" ];
 
           meta = {
-            description = "Self-hosted Monero donation platform";
+            description = "Self-hosted Monero payment engine";
             mainProgram = "tiponero";
           };
         };
