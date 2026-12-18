@@ -126,6 +126,7 @@ func NewRouter(d Deps) *chi.Mux {
 		r.Get("/{widgetID}", widget.Home)
 		r.Get("/{widgetID}/badge.svg", widget.Badge)
 		r.Post("/{widgetID}/donate", widget.CreateTransaction)
+		r.Get("/{widgetID}/donation/{donationID}", widget.TransactionPage)
 		r.Get("/{widgetID}/donation/{donationID}/status", widget.TransactionStatus)
 		r.Get("/qr/{donationID}", widget.QRCode)
 	})

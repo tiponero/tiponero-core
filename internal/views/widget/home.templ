@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"github.com/tiponero/tiponero-core/internal/database"
-	"github.com/tiponero/tiponero-core/internal/views/components"
 	"github.com/tiponero/tiponero-core/internal/views/layouts"
 )
 
@@ -32,15 +31,15 @@ func formatPresetAmount(amount float64) string {
 	return strconv.FormatFloat(amount, 'f', -1, 64)
 }
 
-templ Home(w *database.Widget, user *database.User, goalReached int64, goalTarget int64) {
+templ Home(w *database.Widget, user *database.User, goalReached int64, goalTarget int64, goalReachedLabel string) {
 	if w.Mode == database.ModePayment {
-		@paymentHome(w, user, goalReached, goalTarget)
+		@paymentHome(w, user, goalReached, goalTarget, goalReachedLabel)
 	} else {
-		@donationHome(w, user, goalReached, goalTarget)
+		@donationHome(w, user, goalReached, goalTarget, goalReachedLabel)
 	}
 }
 
-templ donationHome(w *database.Widget, user *database.User, goalReached int64, goalTarget int64) {
+templ donationHome(w *database.Widget, user *database.User, goalReached int64, goalTarget int64, goalReachedLabel string) {
 	@layouts.WidgetPage(user.DisplayName+" - Donate", w.Theme, w.PrimaryColor) {
 		<div class="w-full max-w-sm mx-auto">
 			<div class="bg-gray-50 dark:bg-surface-container-low/80 dark:backdrop-blur rounded-xl p-8 dark:shadow-[inset_1px_1px_0_0_rgba(57,57,57,0.1)]">
@@ -56,7 +55,7 @@ templ donationHome(w *database.Widget, user *database.User, goalReached int64, g
 					}
 				</div>
 				<p class="text-gray-600 dark:text-secondary-fixed-dim text-center mb-6 font-body text-sm leading-relaxed">{ w.CustomMessage }</p>
-				@goalBlock(w, goalReached, goalTarget)
+				@goalBlock(w, goalReached, goalTarget, goalReachedLabel)
 				<form
 					method="POST"
 					action={ templ.SafeURL("/widget/" + w.ID + "/donate") }
@@ -120,7 +119,7 @@ templ donationHome(w *database.Widget, user *database.User, goalReached int64, g
 	}
 }
 
-templ paymentHome(w *database.Widget, user *database.User, goalReached int64, goalTarget int64) {
+templ paymentHome(w *database.Widget, user *database.User, goalReached int64, goalTarget int64, goalReachedLabel string) {
 	@layouts.WidgetPage(user.DisplayName+" - Pay", w.Theme, w.PrimaryColor) {
 		<div class="w-full max-w-sm mx-auto">
 			<div class="bg-gray-50 dark:bg-surface-container-low/80 dark:backdrop-blur rounded-xl p-8 dark:shadow-[inset_1px_1px_0_0_rgba(57,57,57,0.1)]">
@@ -136,7 +135,7 @@ templ paymentHome(w *database.Widget, user *database.User, goalReached int64, go
 					}
 				</div>
 				<p class="text-gray-600 dark:text-secondary-fixed-dim text-center mb-6 font-body text-sm leading-relaxed">{ w.CustomMessage }</p>
-				@goalBlock(w, goalReached, goalTarget)
+				@goalBlock(w, goalReached, goalTarget, goalReachedLabel)
 				<div class="text-center mb-6">
 					if w.PriceFiat > 0 {
 						<div class="flex items-baseline justify-center gap-2">
@@ -177,7 +176,7 @@ templ paymentHome(w *database.Widget, user *database.User, goalReached int64, go
 	}
 }
 
-templ goalBlock(w *database.Widget, reached int64, target int64) {
+templ goalBlock(w *database.Widget, reached int64, target int64, reachedLabel string) {
 	if target > 0 {
 		<div class="mb-6">
 			<div class="flex items-center justify-between text-xs font-mono uppercase tracking-widest text-gray-400 dark:text-on-surface-variant mb-2">
@@ -188,7 +187,7 @@ templ goalBlock(w *database.Widget, reached int64, target int64) {
 				<div class="bg-brand-500 h-2 rounded-md transition-all duration-500" style={ fmt.Sprintf("width: %d%%", goalPercent(reached, target)) }></div>
 			</div>
 			<p class="text-xs font-mono text-gray-500 dark:text-on-surface-variant">
-				{ fmt.Sprintf("%s of %g %s raised", components.FormatXMR(reached), w.GoalAmount, w.GoalCurrency) }
+				{ fmt.Sprintf("%s of %g %s raised", reachedLabel, w.GoalAmount, w.GoalCurrency) }
 			</p>
 		</div>
 	}

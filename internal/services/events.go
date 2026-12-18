@@ -96,7 +96,11 @@ func BuildEvent(tx *database.Transaction, eventType string, requiredConfirmation
 		data.Metadata = json.RawMessage(tx.Metadata)
 	}
 	if hostURL != "" {
-		data.PaymentURL = fmt.Sprintf("%s/pay/%s", hostURL, tx.ID)
+		if tx.WidgetID.Valid {
+			data.PaymentURL = fmt.Sprintf("%s/widget/%s/donation/%s", hostURL, tx.WidgetID.String, tx.ID)
+		} else {
+			data.PaymentURL = fmt.Sprintf("%s/pay/%s", hostURL, tx.ID)
+		}
 	}
 
 	return Event{

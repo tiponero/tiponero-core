@@ -232,6 +232,9 @@ func (m *PaymentMonitor) updateTransaction(tx database.Transaction, transfer tra
 
 // maybeRevert reports a 0-conf payment that left the mempool.
 func (m *PaymentMonitor) maybeRevert(tx database.Transaction) {
+	if tx.IsTest {
+		return
+	}
 	if tx.Status != database.StatusConfirmed && tx.Status != database.StatusReverted {
 		return
 	}

@@ -65,8 +65,8 @@ func (h *WidgetHandler) Home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	goalReached, goalTarget := h.goalProgress(widget)
-	render(r.Context(), w, widgetviews.Home(widget, user, goalReached, goalTarget), h.log)
+	goalReached, goalTarget, goalReachedLabel := h.goalProgress(widget)
+	render(r.Context(), w, widgetviews.Home(widget, user, goalReached, goalTarget, goalReachedLabel), h.log)
 }
 
 func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +153,26 @@ func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request
 
 	h.dispatcher.EmitAsync(tx, database.EventPaymentCreated, required)
 
+	render(r.Context(), w, widgetviews.Payment(tx, widget, required), h.log)
+}
+
+func (h *WidgetHandler) TransactionPage(w http.ResponseWriter, r *http.Request) {
+	widgetID := r.PathValue("widgetID")
+	donationID := r.PathValue("donationID")
+
+	widget, err := h.db.GetWidget(widgetID)
+	if err != nil {
+		http.Error(w, "Widget not found", http.StatusNotFound)
+		return
+	}
+
+	tx, err := h.db.GetTransaction(donationID)
+	if err != nil || !tx.WidgetID.Valid || tx.WidgetID.String != widgetID {
+		http.Error(w, "Transaction not found", http.StatusNotFound)
+		return
+	}
+
+	required := requiredConfirmationsFor(tx, h.requiredConfirmations)
 	render(r.Context(), w, widgetviews.Payment(tx, widget, required), h.log)
 }
 
@@ -251,25 +271,42 @@ func (h *WidgetHandler) Badge(w http.ResponseWriter, r *http.Request) {
 
 // goalProgress converts a donation goal into piconero so the widget can draw a
 // progress bar. A goal in fiat uses the current rate.
-func (h *WidgetHandler) goalProgress(widget *database.Widget) (int64, int64) {
+func (h *WidgetHandler) goalProgress(widget *database.Widget) (reached, target int64, label string) {
 	if widget.GoalAmount <= 0 {
-		return 0, 0
+		return 0, 0, ""
 	}
 
-	target := int64(widget.GoalAmount * 1e12)
-	if widget.GoalCurrency != "" && widget.GoalCurrency != "XMR" {
-		converted, _, err := h.price.ConvertFiatToPiconero(widget.GoalAmount, widget.GoalCurrency)
+	currency := widget.GoalCurrency
+	if currency == "" {
+		currency = "XMR"
+	}
+
+	target = int64(widget.GoalAmount * 1e12)
+	if currency != "XMR" {
+		converted, _, err := h.price.ConvertFiatToPiconero(widget.GoalAmount, currency)
 		if err != nil {
-			return 0, 0
+			return 0, 0, ""
 		}
 		target = converted
 	}
 
-	reached, err := h.db.GetWidgetConfirmedTotal(widget.ID)
+	var err error
+	reached, err = h.db.GetWidgetConfirmedTotal(widget.ID)
 	if err != nil {
-		return 0, target
+		reached = 0
 	}
-	return reached, target
+	return reached, target, h.goalReachedLabel(reached, currency)
+}
+
+func (h *WidgetHandler) goalReachedLabel(reached int64, currency string) string {
+	if currency == "" || currency == "XMR" {
+		return strconv.FormatFloat(float64(reached)/1e12, 'f', -1, 64) + " XMR"
+	}
+	fiat, err := h.price.ConvertXMRToFiatIn(reached, currency)
+	if err != nil {
+		return strconv.FormatFloat(float64(reached)/1e12, 'f', -1, 64) + " XMR"
+	}
+	return fmt.Sprintf("%.2f %s", fiat, currency)
 }
 
 func parseXMRToPiconero(amount, customAmount string) int64 {

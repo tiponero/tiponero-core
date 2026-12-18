@@ -307,6 +307,12 @@ func (h *APIHandler) CreateWidget(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, "name is required")
 		return
 	}
+	if body.RedirectURL != "" {
+		if err := validateEndpointURL(body.RedirectURL); err != nil {
+			apiError(w, http.StatusBadRequest, "redirect_url is not valid: "+err.Error())
+			return
+		}
+	}
 
 	mode := parseMode(body.Mode)
 
@@ -520,6 +526,12 @@ func (h *APIHandler) UpdateWidget(w http.ResponseWriter, r *http.Request) {
 	if v, ok := body["redirect_url"]; ok {
 		var s string
 		if json.Unmarshal(v, &s) == nil {
+			if s != "" {
+				if err := validateEndpointURL(s); err != nil {
+					apiError(w, http.StatusBadRequest, "redirect_url is not valid: "+err.Error())
+					return
+				}
+			}
 			existing.RedirectURL = s
 		}
 	}
@@ -631,7 +643,8 @@ func (h *APIHandler) ListTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	status := database.TransactionStatus(r.URL.Query().Get("status"))
 
-	total, err := h.db.CountTransactions(userID, database.TransactionFilter{Status: status})
+	filter := database.TransactionFilter{Status: status, IncludeTest: true}
+	total, err := h.db.CountTransactions(userID, filter)
 	if err != nil {
 		h.log.Error().Err(err).Msg("api: failed to count transactions")
 		apiError(w, http.StatusInternalServerError, "failed to list transactions")
@@ -639,11 +652,9 @@ func (h *APIHandler) ListTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	skip := (page - 1) * limit
-	txs, err := h.db.ListTransactions(userID, database.TransactionFilter{
-		Status: status,
-		Skip:   skip,
-		Take:   limit,
-	})
+	filter.Skip = skip
+	filter.Take = limit
+	txs, err := h.db.ListTransactions(userID, filter)
 	if err != nil {
 		h.log.Error().Err(err).Msg("api: failed to list transactions")
 		apiError(w, http.StatusInternalServerError, "failed to list transactions")

@@ -62,6 +62,11 @@ func (h *AdminHandler) populateWidgetFromForm(widget *database.Widget, r *http.R
 	widget.Theme = parseTheme(r.FormValue("theme"))
 	widget.ShowStats = r.FormValue("show_stats") == "on"
 	widget.RedirectURL = strings.TrimSpace(r.FormValue("redirect_url"))
+	if widget.RedirectURL != "" {
+		if err := validateEndpointURL(widget.RedirectURL); err != nil {
+			return fmt.Errorf("redirect URL is not valid: %w", err)
+		}
+	}
 
 	if widget.ButtonText == "" {
 		if mode == database.ModePayment {
@@ -285,6 +290,11 @@ func (h *AdminHandler) MockPay(w http.ResponseWriter, r *http.Request) {
 		received = 1000000000
 	}
 
+	if err := h.db.MarkTransactionTest(tx.ID); err != nil {
+		h.log.Error().Err(err).Msg("failed to flag mock payment as test data")
+		http.Error(w, "Failed to mock payment", http.StatusInternalServerError)
+		return
+	}
 	if err := h.db.UpdateTransactionStatus(tx.ID, database.StatusConfirmed, required, "mock", received); err != nil {
 		h.log.Error().Err(err).Msg("failed to mock a payment")
 		http.Error(w, "Failed to mock payment", http.StatusInternalServerError)

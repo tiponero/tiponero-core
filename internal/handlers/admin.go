@@ -55,7 +55,7 @@ func NewAdminHandler(d Deps) *AdminHandler {
 }
 
 func (h *AdminHandler) LoginPage(w http.ResponseWriter, r *http.Request) {
-	render(r.Context(), w, adminviews.Login(""), h.log)
+	render(r.Context(), w, adminviews.Login(csrfTokenFromRequest(r), ""), h.log)
 }
 
 func (h *AdminHandler) Login(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +64,7 @@ func (h *AdminHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	user, err := h.db.GetUserByUsername(username)
 	if err != nil || !auth.CheckPassword(user.PasswordHash, password) {
-		render(r.Context(), w, adminviews.Login("Invalid username or password"), h.log)
+		render(r.Context(), w, adminviews.Login(csrfTokenFromRequest(r), "Invalid username or password"), h.log)
 		return
 	}
 
@@ -72,7 +72,7 @@ func (h *AdminHandler) Login(w http.ResponseWriter, r *http.Request) {
 		if err := h.auth.SetPendingTOTP(w, r, user.ID); err != nil {
 			h.log.Error().Err(err).Msg("failed to set pending TOTP session")
 		}
-		render(r.Context(), w, adminviews.TOTPVerify(""), h.log)
+		render(r.Context(), w, adminviews.TOTPVerify(csrfTokenFromRequest(r), ""), h.log)
 		return
 	}
 
@@ -102,7 +102,7 @@ func (h *AdminHandler) VerifyTOTP(w http.ResponseWriter, r *http.Request) {
 
 	code := r.FormValue("code")
 	if !services.ValidateTOTPCode(user.TOTPSecret, code) {
-		render(r.Context(), w, adminviews.TOTPVerify("Invalid code. Please try again."), h.log)
+		render(r.Context(), w, adminviews.TOTPVerify(csrfTokenFromRequest(r), "Invalid code. Please try again."), h.log)
 		return
 	}
 
@@ -157,7 +157,8 @@ func (h *AdminHandler) Transactions(w http.ResponseWriter, r *http.Request) {
 
 	status := database.TransactionStatus(statusFilter)
 
-	total, err := h.db.CountTransactions(userID, database.TransactionFilter{Status: status})
+	filter := database.TransactionFilter{Status: status, IncludeTest: true}
+	total, err := h.db.CountTransactions(userID, filter)
 	if err != nil {
 		h.log.Error().Err(err).Msg("failed to count transactions")
 		http.Error(w, "Failed to load transactions", http.StatusInternalServerError)
@@ -172,11 +173,9 @@ func (h *AdminHandler) Transactions(w http.ResponseWriter, r *http.Request) {
 		page = totalPages
 	}
 
-	transactions, err := h.db.ListTransactions(userID, database.TransactionFilter{
-		Status: status,
-		Take:   perPage,
-		Skip:   (page - 1) * perPage,
-	})
+	filter.Take = perPage
+	filter.Skip = (page - 1) * perPage
+	transactions, err := h.db.ListTransactions(userID, filter)
 	if err != nil {
 		h.log.Error().Err(err).Msg("failed to load transactions list")
 		http.Error(w, "Failed to load transactions", http.StatusInternalServerError)

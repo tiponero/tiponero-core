@@ -289,6 +289,7 @@ func (h *AdminHandler) UpdateChannel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Channel not found", http.StatusNotFound)
 		return
 	}
+	existingName := channel.Name
 
 	kind := strings.TrimSpace(r.FormValue("type"))
 	if !validChannelType(kind) {
@@ -320,6 +321,9 @@ func (h *AdminHandler) UpdateChannel(w http.ResponseWriter, r *http.Request) {
 
 	channel.Type = kind
 	channel.Name = strings.TrimSpace(r.FormValue("name"))
+	if channel.Name == "" {
+		channel.Name = existingName
+	}
 	if channel.Name == "" {
 		channel.Name = kind
 	}

@@ -84,6 +84,8 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusUnprocessableEntity, "confirmations must be between 0 and 100")
 			return
 		}
+	} else if widget != nil {
+		confirmations = widgetRequiredConfirmations(widget, h.requiredConfirmations)
 	}
 
 	expiry := h.transactionExpiry
@@ -219,7 +221,7 @@ func (h *APIHandler) transactionResponse(tx *database.Transaction, required int)
 		"monero_uri":             services.MoneroURI(tx.Subaddress, tx.Amount),
 	}
 	if tx.WidgetID.Valid {
-		out["payment_url"] = fmt.Sprintf("%s/widget/%s", h.hostURL, tx.WidgetID.String)
+		out["payment_url"] = fmt.Sprintf("%s/widget/%s/donation/%s", h.hostURL, tx.WidgetID.String, tx.ID)
 		out["qr_url"] = fmt.Sprintf("%s/widget/qr/%s", h.hostURL, tx.ID)
 		out["status_url"] = fmt.Sprintf("%s/widget/%s/donation/%s/status", h.hostURL, tx.WidgetID.String, tx.ID)
 	} else {

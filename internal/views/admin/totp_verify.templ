@@ -3,7 +3,7 @@ package admin
 import "github.com/tiponero/tiponero-core/internal/views/layouts"
 import "github.com/tiponero/tiponero-core/internal/views/components"
 
-templ TOTPVerify(errorMsg string) {
+templ TOTPVerify(token, errorMsg string) {
 	@layouts.Auth("Verify 2FA") {
 		<div class="bg-surface-container p-8 rounded-xl">
 			<div class="text-center mb-6">
@@ -15,6 +15,7 @@ templ TOTPVerify(errorMsg string) {
 				@components.FlashBanner("error", errorMsg)
 			}
 			<form method="POST" action="/admin/login/totp" class="space-y-5" x-data="{ code: '' }">
+				<input type="hidden" name="csrf_token" value={ token }/>
 				<div>
 					<input
 						type="text"

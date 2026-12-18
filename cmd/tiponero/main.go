@@ -69,10 +69,14 @@ func main() {
 		log.Fatal().Err(err).Msg("failed to load wallet config")
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	client := monero.NewClient(walletCfg.RPCURL, walletCfg.RPCUser, walletCfg.RPCPassword)
 	if walletCfg.WalletFile != "" {
 		if err := client.OpenWallet(walletCfg.WalletFile, walletCfg.WalletPassword); err != nil {
-			log.Warn().Err(err).Str("file", walletCfg.WalletFile).Msg("failed to open wallet (will retry when RPC becomes available)")
+			log.Warn().Err(err).Str("file", walletCfg.WalletFile).Msg("failed to open wallet, retrying in the background")
+			go retryOpenWallet(ctx, client, walletCfg.WalletFile, walletCfg.WalletPassword, 2*time.Second)
 		}
 	}
 	wallet := monero.NewClientHolder(client)
@@ -96,9 +100,6 @@ func main() {
 		TrustProxy:            cfg.TrustProxy,
 		Log:                   log.Logger,
 	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	monitor := services.NewPaymentMonitor(db, wallet, cfg.RequiredConfirmations, dispatcher, log.Logger)
 	go monitor.Run(ctx)
@@ -129,6 +130,26 @@ func main() {
 	defer shutdownCancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Error().Err(err).Msg("server shutdown error")
+	}
+}
+
+func retryOpenWallet(ctx context.Context, client *monero.Client, file, password string, delay time.Duration) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+
+		if err := client.OpenWallet(file, password); err != nil {
+			log.Warn().Err(err).Str("file", file).Msg("wallet open failed, still retrying")
+			if delay < 30*time.Second {
+				delay *= 2
+			}
+			continue
+		}
+		log.Info().Str("file", file).Msg("wallet opened")
+		return
 	}
 }
 

@@ -114,21 +114,39 @@ func (db *DB) GetActiveTransactions() ([]Transaction, error) {
 }
 
 func (db *DB) UpdateTransactionStatus(id string, status TransactionStatus, confirmations int, txHash string, receivedAmount int64) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var previous TransactionStatus
+	if err := tx.QueryRow(`SELECT status FROM "transaction" WHERE id = ?`, id).Scan(&previous); err != nil {
+		return err
+	}
+
 	now := time.Now().Unix()
 	var confirmedAt, revertedAt any
-	switch status {
-	case StatusConfirmed:
+	if status == StatusConfirmed && previous != StatusConfirmed {
 		confirmedAt = now
-	case StatusReverted:
+	}
+	if status == StatusReverted && previous != StatusReverted {
 		revertedAt = now
 	}
 
-	_, err := db.conn.Exec(
+	if _, err := tx.Exec(
 		`UPDATE "transaction" SET status = ?, confirmations = ?, tx_hash = ?, received_amount = ?, updated_at = ?,
 		 confirmed_at = COALESCE(?, confirmed_at), reverted_at = COALESCE(?, reverted_at)
 		 WHERE id = ?`,
 		status, confirmations, nullStr(txHash), receivedAmount, now, confirmedAt, revertedAt, id,
-	)
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (db *DB) MarkTransactionTest(id string) error {
+	_, err := db.conn.Exec(`UPDATE "transaction" SET is_test = 1 WHERE id = ?`, id)
 	return err
 }
 

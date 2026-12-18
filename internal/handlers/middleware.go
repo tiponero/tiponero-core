@@ -18,6 +18,13 @@ const csrfCookieName = "tiponero_csrf"
 const csrfHeaderName = "X-CSRF-Token"
 const csrfFormField = "csrf_token"
 
+func csrfTokenFromRequest(r *http.Request) string {
+	if cookie, err := r.Cookie(csrfCookieName); err == nil {
+		return cookie.Value
+	}
+	return ""
+}
+
 // csrfCookie ensures every browser has a CSRF token. The cookie is readable by
 // JavaScript on purpose: the admin layout copies it into a header and into a
 // hidden form field.
