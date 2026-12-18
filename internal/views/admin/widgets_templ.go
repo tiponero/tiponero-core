@@ -1085,7 +1085,7 @@ func dateValue(unix int64) string {
 	if unix == 0 {
 		return ""
 	}
-	return time.Unix(unix, 0).Format("2006-01-02")
+	return time.Unix(unix, 0).UTC().Format("2006-01-02")
 }
 
 var _ = templruntime.GeneratedTemplate

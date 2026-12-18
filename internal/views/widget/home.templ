@@ -4,9 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 	"github.com/tiponero/tiponero-core/internal/database"
 	"github.com/tiponero/tiponero-core/internal/views/layouts"
 )
+
+type Goal struct {
+	Reached int64
+	Target  int64
+	Label   string
+	Ended   bool
+}
 
 func widgetPresetAmounts(w *database.Widget) []float64 {
 	var amounts []float64
@@ -31,15 +39,15 @@ func formatPresetAmount(amount float64) string {
 	return strconv.FormatFloat(amount, 'f', -1, 64)
 }
 
-templ Home(w *database.Widget, user *database.User, goalReached int64, goalTarget int64, goalReachedLabel string) {
+templ Home(w *database.Widget, user *database.User, goal Goal) {
 	if w.Mode == database.ModePayment {
-		@paymentHome(w, user, goalReached, goalTarget, goalReachedLabel)
+		@paymentHome(w, user, goal)
 	} else {
-		@donationHome(w, user, goalReached, goalTarget, goalReachedLabel)
+		@donationHome(w, user, goal)
 	}
 }
 
-templ donationHome(w *database.Widget, user *database.User, goalReached int64, goalTarget int64, goalReachedLabel string) {
+templ donationHome(w *database.Widget, user *database.User, goal Goal) {
 	@layouts.WidgetPage(user.DisplayName+" - Donate", w.Theme, w.PrimaryColor) {
 		<div class="w-full max-w-sm mx-auto">
 			<div class="bg-gray-50 dark:bg-surface-container-low/80 dark:backdrop-blur rounded-xl p-8 dark:shadow-[inset_1px_1px_0_0_rgba(57,57,57,0.1)]">
@@ -55,7 +63,7 @@ templ donationHome(w *database.Widget, user *database.User, goalReached int64, g
 					}
 				</div>
 				<p class="text-gray-600 dark:text-secondary-fixed-dim text-center mb-6 font-body text-sm leading-relaxed">{ w.CustomMessage }</p>
-				@goalBlock(w, goalReached, goalTarget, goalReachedLabel)
+				@goalBlock(w, goal)
 				<form
 					method="POST"
 					action={ templ.SafeURL("/widget/" + w.ID + "/donate") }
@@ -119,7 +127,7 @@ templ donationHome(w *database.Widget, user *database.User, goalReached int64, g
 	}
 }
 
-templ paymentHome(w *database.Widget, user *database.User, goalReached int64, goalTarget int64, goalReachedLabel string) {
+templ paymentHome(w *database.Widget, user *database.User, goal Goal) {
 	@layouts.WidgetPage(user.DisplayName+" - Pay", w.Theme, w.PrimaryColor) {
 		<div class="w-full max-w-sm mx-auto">
 			<div class="bg-gray-50 dark:bg-surface-container-low/80 dark:backdrop-blur rounded-xl p-8 dark:shadow-[inset_1px_1px_0_0_rgba(57,57,57,0.1)]">
@@ -135,7 +143,7 @@ templ paymentHome(w *database.Widget, user *database.User, goalReached int64, go
 					}
 				</div>
 				<p class="text-gray-600 dark:text-secondary-fixed-dim text-center mb-6 font-body text-sm leading-relaxed">{ w.CustomMessage }</p>
-				@goalBlock(w, goalReached, goalTarget, goalReachedLabel)
+				@goalBlock(w, goal)
 				<div class="text-center mb-6">
 					if w.PriceFiat > 0 {
 						<div class="flex items-baseline justify-center gap-2">
@@ -176,19 +184,28 @@ templ paymentHome(w *database.Widget, user *database.User, goalReached int64, go
 	}
 }
 
-templ goalBlock(w *database.Widget, reached int64, target int64, reachedLabel string) {
-	if target > 0 {
+templ goalBlock(w *database.Widget, goal Goal) {
+	if goal.Target > 0 {
 		<div class="mb-6">
 			<div class="flex items-center justify-between text-xs font-mono uppercase tracking-widest text-gray-400 dark:text-on-surface-variant mb-2">
-				<span>Goal</span>
-				<span>{ goalPercent(reached, target) }%</span>
+				if goal.Ended {
+					<span>Goal ended</span>
+				} else {
+					<span>Goal</span>
+				}
+				<span>{ goalPercent(goal.Reached, goal.Target) }%</span>
 			</div>
 			<div class="w-full bg-gray-200 dark:bg-surface-container-high rounded-md h-2 mb-2">
-				<div class="bg-brand-500 h-2 rounded-md transition-all duration-500" style={ fmt.Sprintf("width: %d%%", goalPercent(reached, target)) }></div>
+				<div class="bg-brand-500 h-2 rounded-md transition-all duration-500" style={ fmt.Sprintf("width: %d%%", goalPercent(goal.Reached, goal.Target)) }></div>
 			</div>
 			<p class="text-xs font-mono text-gray-500 dark:text-on-surface-variant">
-				{ fmt.Sprintf("%s of %g %s raised", reachedLabel, w.GoalAmount, w.GoalCurrency) }
+				{ fmt.Sprintf("%s of %g %s raised", goal.Label, w.GoalAmount, w.GoalCurrency) }
 			</p>
+			if !goal.Ended && w.GoalDeadline > 0 {
+				<p class="text-[10px] font-mono uppercase tracking-wider text-gray-400 dark:text-on-surface-variant/70 mt-1">
+					{ fmt.Sprintf("Ends %s", time.Unix(w.GoalDeadline, 0).UTC().Format("02 Jan 2006")) }
+				</p>
+			}
 		</div>
 	}
 }

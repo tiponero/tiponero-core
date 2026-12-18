@@ -247,5 +247,5 @@ func parseDateField(raw string) int64 {
 	if err != nil {
 		return 0
 	}
-	return t.Unix()
+	return t.Add(24*time.Hour - time.Second).Unix()
 }

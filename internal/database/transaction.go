@@ -221,6 +221,16 @@ func (db *DB) GetWidgetConfirmedTotal(widgetID string) (int64, error) {
 	return total, err
 }
 
+func (db *DB) GetWidgetConfirmedTotalUntil(widgetID string, until int64) (int64, error) {
+	var total int64
+	err := db.conn.QueryRow(
+		`SELECT COALESCE(SUM(received_amount), 0)
+		 FROM "transaction" WHERE widget_id = ? AND status = ? AND is_test = 0 AND confirmed_at <= ?`,
+		widgetID, StatusConfirmed, until,
+	).Scan(&total)
+	return total, err
+}
+
 const transactionColumns = `id, user_id, widget_id, subaddress, subaddress_index,
 	amount, received_amount, fiat_amount, fiat_currency, status, confirmations,
 	is_payment, donor_name, note, tx_hash, description, redirect_url, callback_url, metadata,

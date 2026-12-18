@@ -298,7 +298,7 @@ func TestAdminCreateWidgetPersistsNewFields(t *testing.T) {
 	if created.GoalAmount != 1.5 || created.GoalCurrency != "XMR" {
 		t.Fatalf("goal = %v %s", created.GoalAmount, created.GoalCurrency)
 	}
-	wantDeadline := time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC).Unix()
+	wantDeadline := time.Date(2030, 1, 2, 23, 59, 59, 0, time.UTC).Unix()
 	if created.GoalDeadline != wantDeadline {
 		t.Fatalf("GoalDeadline = %d, want %d", created.GoalDeadline, wantDeadline)
 	}
@@ -432,5 +432,116 @@ func TestAPIListTransactionsIncludesTestRows(t *testing.T) {
 	}
 	if !strings.Contains(listRec.Body.String(), txID) {
 		t.Fatalf("list endpoint hid the test transaction %s", txID)
+	}
+}
+
+func TestWidgetGoalFreezesAfterDeadline(t *testing.T) {
+	db, user, widget := newWidgetTestDB(t, database.ModeDonation, "")
+	now := time.Now().Unix()
+	deadline := now - 100
+	widget.GoalAmount = 1
+	widget.GoalCurrency = "XMR"
+	widget.GoalDeadline = deadline
+	if err := db.UpdateWidget(widget); err != nil {
+		t.Fatalf("UpdateWidget: %v", err)
+	}
+
+	createConfirmedWidgetTx(t, db, user.ID, widget.ID, 400000000000, deadline-10)
+	createConfirmedWidgetTx(t, db, user.ID, widget.ID, 200000000000, deadline+10)
+
+	wh := NewWidgetHandler(Deps{
+		DB:                    db,
+		Wallet:                monero.NewClientHolder(monero.NewClient("", "", "")),
+		Price:                 ratePrice{rate: 50, currency: "USD"},
+		HostURL:               "http://example.test",
+		RequiredConfirmations: 10,
+		Log:                   zerolog.Nop(),
+	})
+	req := httptest.NewRequest(http.MethodGet, "/widget/"+widget.ID, nil)
+	req.SetPathValue("widgetID", widget.ID)
+	rec := httptest.NewRecorder()
+	wh.Home(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET widget home = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Goal ended") {
+		t.Fatalf("ended goal does not show the ended label")
+	}
+	if !strings.Contains(body, "0.4 XMR of 1 XMR raised") {
+		t.Fatalf("goal text does not freeze at the deadline")
+	}
+	if strings.Contains(body, "0.6 XMR") {
+		t.Fatalf("goal counted a confirmation after the deadline")
+	}
+}
+
+func TestWidgetGoalCountsAllBeforeDeadline(t *testing.T) {
+	db, user, widget := newWidgetTestDB(t, database.ModeDonation, "")
+	now := time.Now().Unix()
+	deadline := now + 3600
+	widget.GoalAmount = 1
+	widget.GoalCurrency = "XMR"
+	widget.GoalDeadline = deadline
+	if err := db.UpdateWidget(widget); err != nil {
+		t.Fatalf("UpdateWidget: %v", err)
+	}
+
+	createConfirmedWidgetTx(t, db, user.ID, widget.ID, 400000000000, now-50)
+	createConfirmedWidgetTx(t, db, user.ID, widget.ID, 200000000000, now-10)
+
+	wh := NewWidgetHandler(Deps{
+		DB:                    db,
+		Wallet:                monero.NewClientHolder(monero.NewClient("", "", "")),
+		Price:                 ratePrice{rate: 50, currency: "USD"},
+		HostURL:               "http://example.test",
+		RequiredConfirmations: 10,
+		Log:                   zerolog.Nop(),
+	})
+	req := httptest.NewRequest(http.MethodGet, "/widget/"+widget.ID, nil)
+	req.SetPathValue("widgetID", widget.ID)
+	rec := httptest.NewRecorder()
+	wh.Home(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET widget home = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "Goal ended") {
+		t.Fatalf("active goal shows the ended label")
+	}
+	if !strings.Contains(body, "0.6 XMR of 1 XMR raised") {
+		t.Fatalf("goal text does not count both confirmations")
+	}
+	if !strings.Contains(body, "Ends ") {
+		t.Fatalf("active goal does not show its deadline")
+	}
+}
+
+func createConfirmedWidgetTx(t *testing.T, db *database.DB, userID, widgetID string, received, confirmedAt int64) {
+	t.Helper()
+	now := time.Now().Unix()
+	tx := &database.Transaction{
+		UserID:          userID,
+		WidgetID:        sql.NullString{String: widgetID, Valid: true},
+		Subaddress:      "goal-deadline-" + time.Now().Format("150405.000000000"),
+		SubaddressIndex: 1,
+		Amount:          received,
+		ReceivedAmount:  received,
+		Status:          database.StatusConfirmed,
+		CreatedAt:       confirmedAt,
+		UpdatedAt:       confirmedAt,
+		ConfirmedAt:     confirmedAt,
+		ExpiresAt:       now + 3600,
+	}
+	if err := db.CreateTransaction(tx); err != nil {
+		t.Fatalf("CreateTransaction: %v", err)
+	}
+}
+
+func TestParseDateFieldUsesEndOfDayUTC(t *testing.T) {
+	got := parseDateField("2030-01-02")
+	want := time.Date(2030, 1, 2, 23, 59, 59, 0, time.UTC).Unix()
+	if got != want {
+		t.Fatalf("parseDateField = %d, want %d", got, want)
 	}
 }

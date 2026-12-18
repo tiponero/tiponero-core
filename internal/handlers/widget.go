@@ -65,8 +65,8 @@ func (h *WidgetHandler) Home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	goalReached, goalTarget, goalReachedLabel := h.goalProgress(widget)
-	render(r.Context(), w, widgetviews.Home(widget, user, goalReached, goalTarget, goalReachedLabel), h.log)
+	goal := h.goalProgress(widget)
+	render(r.Context(), w, widgetviews.Home(widget, user, goal), h.log)
 }
 
 func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
@@ -269,9 +269,9 @@ func (h *WidgetHandler) Badge(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *WidgetHandler) goalProgress(widget *database.Widget) (reached, target int64, label string) {
+func (h *WidgetHandler) goalProgress(widget *database.Widget) widgetviews.Goal {
 	if widget.GoalAmount <= 0 {
-		return 0, 0, ""
+		return widgetviews.Goal{}
 	}
 
 	currency := widget.GoalCurrency
@@ -279,21 +279,30 @@ func (h *WidgetHandler) goalProgress(widget *database.Widget) (reached, target i
 		currency = "XMR"
 	}
 
-	target = int64(widget.GoalAmount * 1e12)
+	target := int64(widget.GoalAmount * 1e12)
 	if currency != "XMR" {
 		converted, _, err := h.price.ConvertFiatToPiconero(widget.GoalAmount, currency)
 		if err != nil {
-			return 0, 0, ""
+			return widgetviews.Goal{}
 		}
 		target = converted
 	}
 
-	var err error
-	reached, err = h.db.GetWidgetConfirmedTotal(widget.ID)
-	if err != nil {
-		reached = 0
+	goal := widgetviews.Goal{
+		Target: target,
+		Ended:  widget.GoalDeadline > 0 && time.Now().Unix() > widget.GoalDeadline,
 	}
-	return reached, target, h.goalReachedLabel(reached, currency)
+	var err error
+	if goal.Ended {
+		goal.Reached, err = h.db.GetWidgetConfirmedTotalUntil(widget.ID, widget.GoalDeadline)
+	} else {
+		goal.Reached, err = h.db.GetWidgetConfirmedTotal(widget.ID)
+	}
+	if err != nil {
+		goal.Reached = 0
+	}
+	goal.Label = h.goalReachedLabel(goal.Reached, currency)
+	return goal
 }
 
 func (h *WidgetHandler) goalReachedLabel(reached int64, currency string) string {
