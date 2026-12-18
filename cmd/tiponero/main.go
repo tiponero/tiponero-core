@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -75,8 +77,12 @@ func main() {
 	client := monero.NewClient(walletCfg.RPCURL, walletCfg.RPCUser, walletCfg.RPCPassword)
 	if walletCfg.WalletFile != "" {
 		if err := client.OpenWallet(walletCfg.WalletFile, walletCfg.WalletPassword); err != nil {
-			log.Warn().Err(err).Str("file", walletCfg.WalletFile).Msg("failed to open wallet, retrying in the background")
-			go retryOpenWallet(ctx, client, walletCfg.WalletFile, walletCfg.WalletPassword, 2*time.Second)
+			if isTransportError(err) {
+				log.Warn().Err(err).Str("file", walletCfg.WalletFile).Msg("wallet RPC unavailable, retrying wallet open in the background")
+				go retryOpenWallet(ctx, client, walletCfg.WalletFile, walletCfg.WalletPassword, 2*time.Second)
+			} else {
+				log.Warn().Err(err).Str("file", walletCfg.WalletFile).Msg("failed to open wallet")
+			}
 		}
 	}
 	wallet := monero.NewClientHolder(client)
@@ -133,6 +139,11 @@ func main() {
 	}
 }
 
+func isTransportError(err error) bool {
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
+}
+
 func retryOpenWallet(ctx context.Context, client *monero.Client, file, password string, delay time.Duration) {
 	for {
 		select {
@@ -141,15 +152,19 @@ func retryOpenWallet(ctx context.Context, client *monero.Client, file, password 
 		case <-time.After(delay):
 		}
 
-		if err := client.OpenWallet(file, password); err != nil {
-			log.Warn().Err(err).Str("file", file).Msg("wallet open failed, still retrying")
-			if delay < 30*time.Second {
-				delay *= 2
-			}
-			continue
+		err := client.OpenWallet(file, password)
+		if err == nil {
+			log.Info().Str("file", file).Msg("wallet opened")
+			return
 		}
-		log.Info().Str("file", file).Msg("wallet opened")
-		return
+		if !isTransportError(err) {
+			log.Warn().Err(err).Str("file", file).Msg("failed to open wallet")
+			return
+		}
+		log.Warn().Err(err).Str("file", file).Msg("wallet open failed, still retrying")
+		if delay < 30*time.Second {
+			delay *= 2
+		}
 	}
 }
 
