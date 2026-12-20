@@ -299,24 +299,19 @@ The application has no delete path for transactions, users, or wallets. It also 
 
 ## 8. Schema management
 
-The schema is a single string in `internal/database/sqlite.go`. The app runs it on every start with `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`.
+The schema is a single string in `internal/database/sqlite.go`. The app runs it on every start with `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`. A `migrate()` step runs directly after it and brings an existing database to the current schema:
 
-There is no migration table and no version field. Consequences for maintainers:
+- It adds the missing columns of `widget` and `transaction` with `ALTER TABLE ... ADD COLUMN`.
+- It renames the old status values: `underpaid` becomes `partial`, and `expired_partial` becomes `expired`.
+- It rebuilds `widget` and `transaction` when `widget.confirmations` or `transaction.confirmations_required` still has a `NOT NULL` constraint, so the column becomes nullable.
+- It backfills `received_amount` from `amount` for confirmed rows.
 
-- A new column needs a manual `ALTER TABLE`, or a fresh database.
-- A changed column type or constraint needs a table rebuild.
-- An existing database keeps its old schema when the code adds a new table only. New tables appear, existing tables do not change.
+Each step is idempotent. A second start changes nothing. There is no migration table and no version field. Consequences for maintainers:
+
+- To add a column, add it to the schema string for new databases and to the `columns` map in `migrate()` for existing databases.
+- A changed column type or constraint needs a table rebuild, as `migrateNullableConfirmations()` does.
+- A new table appears on the next start. Existing tables change only through `migrate()`.
 - A backup before a schema change is mandatory.
-
-### 8.1 Manual change for `received_amount`
-
-This version adds `received_amount` to the `transaction` table. A fresh database gets the column from the schema. For an existing database, stop the app, back up the database, and run this command before the new binary starts:
-
-```bash
-sqlite3 tiponero.db 'ALTER TABLE "transaction" ADD COLUMN received_amount INTEGER NOT NULL DEFAULT 0;'
-```
-
-The app checks for the column at startup. If the column is missing, it stops with an error that contains this command. There is no automatic migration.
 
 ## 9. Backup and restore
 
