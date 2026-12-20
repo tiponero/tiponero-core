@@ -545,3 +545,29 @@ func TestParseDateFieldUsesEndOfDayUTC(t *testing.T) {
 		t.Fatalf("parseDateField = %d, want %d", got, want)
 	}
 }
+
+func TestCreateAPIKeyEscapesNameInResponse(t *testing.T) {
+	db, user, _ := newWidgetTestDB(t, database.ModeDonation, "")
+	ah := &AdminHandler{db: db, log: zerolog.Nop()}
+
+	form := url.Values{
+		"name":        {"<script>alert(1)</script>"},
+		"expiry_days": {"30"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/admin/settings/api-keys", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(auth.ContextWithUserID(context.Background(), user.ID))
+	rec := httptest.NewRecorder()
+	ah.CreateAPIKey(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("CreateAPIKey = %d, want 200; body = %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "<script>") {
+		t.Fatalf("response contains raw script tag: %s", body)
+	}
+	if !strings.Contains(body, "&lt;script&gt;") {
+		t.Fatalf("response does not contain escaped name: %s", body)
+	}
+}

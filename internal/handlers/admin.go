@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"fmt"
+	"html"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -349,9 +350,15 @@ func (h *AdminHandler) UpdateWallet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := auth.UserIDFromContext(r.Context())
+	rpcURL := monero.NormalizeRPCURL(r.FormValue("rpc_url"))
+	if err := monero.ValidateRPCURL(rpcURL); err != nil {
+		triggerToast(w, "error", "Wallet RPC URL is not valid.")
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	walletCfg := &database.WalletConfig{
 		UserID:         userID,
-		RPCURL:         monero.NormalizeRPCURL(r.FormValue("rpc_url")),
+		RPCURL:         rpcURL,
 		RPCUser:        r.FormValue("rpc_user"),
 		RPCPassword:    r.FormValue("rpc_password"),
 		WalletFile:     r.FormValue("wallet_file"),
@@ -604,7 +611,7 @@ func (h *AdminHandler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		`<form class="flex" method="POST" action="/admin/settings/api-keys/%s/delete">`+
 		`<button type="submit" class="text-error text-xs font-mono uppercase tracking-widest leading-none hover:bg-error-container/20 px-2 py-1 rounded-md transition-colors font-bold cursor-pointer">Delete</button>`+
 		`</form></div></template></div></div></div>`,
-		key.ID, name, prefix, expiresFormatted, key.ID)
+		html.EscapeString(key.ID), html.EscapeString(name), html.EscapeString(prefix), html.EscapeString(expiresFormatted), html.EscapeString(key.ID))
 
 	_, _ = fmt.Fprint(w, `<p id="api-key-empty" hx-swap-oob="outerHTML"></p>`)
 }
