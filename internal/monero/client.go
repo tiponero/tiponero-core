@@ -5,14 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/icholy/digest"
 )
 
 var ErrNotConfigured = errors.New("wallet RPC not configured")
+var ErrInvalidRPCURL = errors.New("invalid wallet RPC URL")
+
+var (
+	cgnatRange    = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+	rpcURLPattern = regexp.MustCompile(`^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]{1,5})?(/[A-Za-z0-9._~%!$&'()*+,;=:@/-]*)?$`)
+)
 
 const rpcTimeout = 30 * time.Second
 
@@ -21,15 +32,48 @@ type Client struct {
 	http *http.Client
 }
 
-func NewClient(url, username, password string) *Client {
-	c := &Client{url: NormalizeRPCURL(url), http: &http.Client{Timeout: rpcTimeout}}
+func NewClient(rawURL, username, password string) *Client {
+	transport := newRPCTransport()
+	c := &Client{
+		url:  NormalizeRPCURL(rawURL),
+		http: &http.Client{Timeout: rpcTimeout, Transport: transport},
+	}
 	if username != "" {
 		c.http.Transport = &digest.Transport{
-			Username: username,
-			Password: password,
+			Username:  username,
+			Password:  password,
+			Transport: transport,
 		}
 	}
 	return c
+}
+
+func newRPCTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = (&net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			return checkRPCAddress(address)
+		},
+	}).DialContext
+	return transport
+}
+
+func checkRPCAddress(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid wallet RPC address: %w", err)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("invalid wallet RPC address: %q is not an IP address", host)
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || cgnatRange.Contains(ip) {
+		return nil
+	}
+	return fmt.Errorf("wallet RPC target %s is not on a loopback or private network", ip)
 }
 
 func (c *Client) CreateAddress(label string) (string, uint64, error) {
@@ -76,9 +120,48 @@ func NormalizeRPCURL(raw string) string {
 	return strings.TrimRight(u, "/")
 }
 
+// ValidateRPCURL checks the wallet RPC base URL. An empty URL is allowed so
+// callers can clear the wallet configuration.
+func ValidateRPCURL(raw string) error {
+	normalized := NormalizeRPCURL(raw)
+	if normalized == "" {
+		return nil
+	}
+	if !rpcURLPattern.MatchString(normalized) {
+		return fmt.Errorf("%w: must be an http or https URL without credentials, query, or fragment", ErrInvalidRPCURL)
+	}
+	u, err := url.Parse(normalized)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidRPCURL, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("%w: scheme must be http or https", ErrInvalidRPCURL)
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("%w: host is required", ErrInvalidRPCURL)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%w: user info is not allowed", ErrInvalidRPCURL)
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("%w: port must be between 1 and 65535", ErrInvalidRPCURL)
+		}
+	}
+	return nil
+}
+
 func (c *Client) call(method string, params any, result any) error {
-	if c.url == "" {
+	baseURL := c.url
+	if baseURL == "" {
 		return ErrNotConfigured
+	}
+	if !rpcURLPattern.MatchString(baseURL) {
+		return ErrInvalidRPCURL
+	}
+	if err := ValidateRPCURL(baseURL); err != nil {
+		return err
 	}
 
 	body, err := json.Marshal(rpcRequest{
@@ -91,7 +174,7 @@ func (c *Client) call(method string, params any, result any) error {
 		return fmt.Errorf("marshal request: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", c.url+"/json_rpc", bytes.NewReader(body))
+	req, err := http.NewRequest("POST", baseURL+"/json_rpc", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}

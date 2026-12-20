@@ -633,9 +633,14 @@ func (h *APIHandler) CreateWallet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rpcURL := monero.NormalizeRPCURL(body.RPCURL)
+	if err := monero.ValidateRPCURL(rpcURL); err != nil {
+		apiError(w, http.StatusBadRequest, "invalid rpc_url")
+		return
+	}
 	cfg := &database.WalletConfig{
 		UserID:         userID,
-		RPCURL:         monero.NormalizeRPCURL(body.RPCURL),
+		RPCURL:         rpcURL,
 		RPCUser:        body.RPCUser,
 		RPCPassword:    body.RPCPassword,
 		WalletFile:     body.WalletFile,
@@ -690,7 +695,12 @@ func (h *APIHandler) UpdateWallet(w http.ResponseWriter, r *http.Request) {
 	if v, ok := body["rpc_url"]; ok {
 		var s string
 		if json.Unmarshal(v, &s) == nil {
-			cfg.RPCURL = monero.NormalizeRPCURL(s)
+			rpcURL := monero.NormalizeRPCURL(s)
+			if err := monero.ValidateRPCURL(rpcURL); err != nil {
+				apiError(w, http.StatusBadRequest, "invalid rpc_url")
+				return
+			}
+			cfg.RPCURL = rpcURL
 		}
 	}
 	if v, ok := body["rpc_user"]; ok {

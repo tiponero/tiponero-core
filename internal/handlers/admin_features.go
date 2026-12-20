@@ -99,6 +99,11 @@ func (h *AdminHandler) CreateViewOnlyWallet(w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	if err := monero.ValidateRPCURL(rpcURL); err != nil {
+		triggerToast(w, "error", "Wallet RPC URL is not valid.")
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	if address == "" || viewKey == "" || filename == "" {
 		triggerToast(w, "error", "Address, view key, and wallet file name are required.")
 		w.WriteHeader(http.StatusBadRequest)
