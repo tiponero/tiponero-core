@@ -156,6 +156,12 @@ The application reads this table with `SELECT ... FROM user LIMIT 1`. Most pages
 | `thank_you_message` | TEXT | Yes | `Thank you for your donation!` | Rendered on the widget page after confirmation |
 | `primary_color` | TEXT | Yes | `#ff6600` | Must match `^#[0-9a-fA-F]{6}$` at the handler |
 | `redirect_url` | TEXT | Yes | NULL | Optional redirect after confirmation |
+| `confirmations` | INTEGER | Yes | NULL | Required confirmations. `NULL` uses the global `CONFIRMATIONS` value, `0` is 0-conf |
+| `price_fiat` | REAL | No | `0` | Fiat price in payment mode. `0` uses the preset XMR amount |
+| `price_currency` | TEXT | No | `''` | Fiat currency for `price_fiat` |
+| `goal_amount` | REAL | No | `0` | Optional donation goal target. `0` disables the goal |
+| `goal_currency` | TEXT | No | `XMR` | Goal currency, `XMR` or a supported fiat code |
+| `goal_deadline` | INTEGER | No | `0` | Optional goal end timestamp in Unix seconds. `0` means no deadline; after the deadline the goal progress freezes |
 | `created_at` | INTEGER | No | None | Unix seconds |
 | `updated_at` | INTEGER | No | None | Unix seconds |
 
@@ -180,6 +186,13 @@ The application reads this table with `SELECT ... FROM user LIMIT 1`. Most pages
 | `donor_name` | TEXT | Yes | NULL | Optional visitor name. Donation mode only |
 | `note` | TEXT | Yes | NULL | Optional visitor note or payment reference |
 | `tx_hash` | TEXT | Yes | NULL | Monero transaction hash, set by the monitor |
+| `description` | TEXT | Yes | NULL | Merchant-facing label, also shown on the payment page |
+| `redirect_url` | TEXT | Yes | NULL | Per-transaction redirect URL after confirmation |
+| `callback_url` | TEXT | Yes | NULL | Reserved for a per-transaction callback |
+| `metadata` | TEXT | Yes | NULL | JSON supplied by the API caller |
+| `confirmations_required` | INTEGER | Yes | NULL | Per-request override. `NULL` uses the widget or global value, `0` is 0-conf |
+| `is_test` | INTEGER | No | `0` | Boolean. Test rows are excluded from stats and CSV export |
+| `reverted_at` | INTEGER | No | `0` | Unix seconds. `0` before a revert |
 | `created_at` | INTEGER | No | None | Unix seconds |
 | `updated_at` | INTEGER | No | None | Unix seconds |
 | `confirmed_at` | INTEGER | Yes | NULL | Unix seconds. The app writes `0` before confirmation |
@@ -187,7 +200,7 @@ The application reads this table with `SELECT ... FROM user LIMIT 1`. Most pages
 
 `amount` is a signed 64 bit integer. One XMR is `1e12` piconero. The largest representable value is about 9.22 million XMR, which is above the Monero supply.
 
-`received_amount` is the sum of all transfers to the subaddress. The monitor writes it on each poll. For a confirmed row created by an older version, the value is `0`. The statistics and the badge use `COALESCE(NULLIF(received_amount, 0), amount)` for confirmed rows, so old rows keep their requested amount in the totals.
+`received_amount` is the sum of all transfers to the subaddress. The monitor writes it on each poll. For a confirmed row created by an older version, the value is `0`. The startup migration backfills `received_amount` from `amount` for those rows, so the statistics and the badge no longer need a fallback.
 
 `is_payment` records the mode at creation time. A later change to the widget mode does not change existing rows.
 
@@ -231,13 +244,16 @@ The raw key has the form `tip_` followed by 32 lowercase hex characters. The adm
 | `transaction.widget_id` to `widget.id` | `widget_id` | `SET NULL` | SQLite foreign key |
 | `wallet.user_id` to `user.id` | `user_id` | No action | SQLite foreign key |
 | `api_key.user_id` to `user.id` | `user_id` | No action | SQLite foreign key |
+| `webhook.user_id` to `user.id` | `user_id` | No action | SQLite foreign key |
+| `notification_channel.user_id` to `user.id` | `user_id` | No action | SQLite foreign key |
+| `notification_delivery.user_id` to `user.id` | `user_id` | No action | SQLite foreign key |
 | One wallet per user | `wallet.user_id` | Not applicable | Go code only |
 
 Integrity notes:
 
-- The app executes `PRAGMA foreign_keys=ON` once on the connection pool. SQLite applies this pragma per connection. A later pooled connection can use the default `OFF`. Do not rely on foreign keys for critical integrity.
+- The connection string enables `PRAGMA foreign_keys=ON` on every SQLite connection, so SQLite enforces the foreign keys for every query.
 - `transaction.user_id` is the owner of the widget at creation time. The code does not check that it equals `widget.user_id`.
-- A user row with widgets, transactions, wallets, or API keys cannot be deleted while foreign keys are on.
+- A user row that still has widgets, transactions, wallets, API keys, webhooks, channels, or deliveries cannot be deleted while foreign keys are on.
 - `transaction.subaddress` has a unique constraint. The monitor uses this value as the match key.
 - `api_key.prefix` is not unique. The prefix is an index key, not an identifier.
 - There is no table for price history. Each transaction keeps one fiat snapshot.
@@ -253,6 +269,10 @@ Integrity notes:
 | `idx_widget_user` | `widget` | `user_id` | Widget list |
 | `idx_api_key_prefix` | `api_key` | `prefix` | API key lookup |
 | `idx_api_key_user` | `api_key` | `user_id` | API key list |
+| `idx_webhook_user` | `webhook` | `user_id` | Webhook list |
+| `idx_channel_user` | `notification_channel` | `user_id` | Channel list |
+| `idx_delivery_due` | `notification_delivery` | `status, next_retry_at` | Due delivery lookup |
+| `idx_delivery_target` | `notification_delivery` | `target_id` | Deliveries for one target |
 
 The transaction list sorts by `created_at DESC`. No index covers `(user_id, created_at)`, so SQLite sorts the filtered rows.
 
@@ -362,13 +382,7 @@ A transaction from that widget:
 
 `amount` is 0.01 XMR. `fiat_amount` is the XMR price at creation time, not the price at confirmation.
 
-## Related documents
-
-- [Flows](./flows.md)
-- [System architecture](./architecture.md)
-- [Documentation index](./README.md)
-
-## 8. Notification tables
+## 11. Notification tables
 
 | Table | Purpose |
 |---|---|
@@ -380,7 +394,7 @@ A delivery is enqueued when a transaction changes state. The worker reads due ro
 
 Both endpoint tables store `events` as a comma-separated list. `database.Subscribes` reads it. The valid values are the `Event*` constants in `internal/database/models.go`.
 
-## 9. Status values
+## 12. Status values
 
 | Status | Terminal | Meaning |
 |---|---|---|
@@ -392,3 +406,8 @@ Both endpoint tables store `events` as a comma-separated list. `database.Subscri
 | `reverted` | No | A 0-conf payment left the mempool inside the revert window |
 | `expired` | Yes | The request closed. `received_amount` shows what arrived, if anything |
 
+## Related documents
+
+- [Flows](./flows.md)
+- [System architecture](./architecture.md)
+- [Documentation index](./README.md)
