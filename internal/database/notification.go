@@ -83,8 +83,11 @@ func (db *DB) ListWebhooks(userID string) ([]Webhook, error) {
 	return out, rows.Err()
 }
 
-func (db *DB) ListActiveWebhooks(userID string) ([]Webhook, error) {
-	rows, err := db.conn.Query(
+// ListActiveWebhooks returns the webhooks that receive events for one user.
+// Pass a *sql.Tx as q to read the subscriptions inside the caller's
+// transaction.
+func ListActiveWebhooks(q Querier, userID string) ([]Webhook, error) {
+	rows, err := q.Query(
 		`SELECT id, user_id, name, url, secret_enc, events, active, created_at, updated_at
 		 FROM webhook WHERE user_id = ? AND active = 1`, userID,
 	)
@@ -125,8 +128,18 @@ func (db *DB) UpdateWebhookSecret(id, userID, secretEnc string) error {
 }
 
 func (db *DB) DeleteWebhook(id, userID string) error {
-	_, err := db.conn.Exec(`DELETE FROM webhook WHERE id = ? AND user_id = ?`, id, userID)
-	return err
+	return db.InTx(func(q Querier) error {
+		if _, err := q.Exec(`DELETE FROM webhook WHERE id = ? AND user_id = ?`, id, userID); err != nil {
+			return err
+		}
+		// Stop retrying deliveries for a webhook that no longer exists.
+		_, err := q.Exec(
+			`UPDATE notification_delivery SET status = ?, last_error = ?
+			 WHERE kind = ? AND target_id = ? AND user_id = ? AND status = ?`,
+			DeliveryFailed, "webhook deleted", DeliveryKindWebhook, id, userID, DeliveryPending,
+		)
+		return err
+	})
 }
 
 func (db *DB) CreateChannel(c *NotificationChannel) error {
@@ -170,8 +183,11 @@ func (db *DB) ListChannels(userID string) ([]NotificationChannel, error) {
 	return out, rows.Err()
 }
 
-func (db *DB) ListActiveChannels(userID string) ([]NotificationChannel, error) {
-	rows, err := db.conn.Query(
+// ListActiveChannels returns the channels that receive events for one user.
+// Pass a *sql.Tx as q to read the subscriptions inside the caller's
+// transaction.
+func ListActiveChannels(q Querier, userID string) ([]NotificationChannel, error) {
+	rows, err := q.Query(
 		`SELECT id, user_id, type, name, config_enc, events, active, created_at, updated_at
 		 FROM notification_channel WHERE user_id = ? AND active = 1`, userID,
 	)
@@ -206,8 +222,10 @@ func (db *DB) DeleteChannel(id, userID string) error {
 	return err
 }
 
-func (db *DB) EnqueueDelivery(d *NotificationDelivery) error {
-	return db.conn.QueryRow(
+// EnqueueDelivery adds one queued delivery. Pass a *sql.Tx as q to commit it
+// with the state change that caused the event.
+func EnqueueDelivery(q Querier, d *NotificationDelivery) error {
+	return q.QueryRow(
 		`INSERT INTO notification_delivery (user_id, kind, target_id, event, event_id, payload, status, attempts,
 		 response_code, last_error, next_retry_at, created_at, delivered_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
@@ -311,4 +329,106 @@ func (db *DB) DeliveryCounts(userID string) (pending, failed int, err error) {
 		DeliveryPending, DeliveryFailed, userID,
 	).Scan(&pending, &failed)
 	return pending, failed, err
+}
+
+const deliveryColumns = `id, user_id, kind, target_id, event, event_id, payload, status, attempts,
+	response_code, COALESCE(last_error, ''), next_retry_at, created_at, delivered_at`
+
+func scanDelivery(row scannable) (*NotificationDelivery, error) {
+	d := &NotificationDelivery{}
+	err := row.Scan(&d.ID, &d.UserID, &d.Kind, &d.TargetID, &d.Event, &d.EventID, &d.Payload, &d.Status,
+		&d.Attempts, &d.ResponseCode, &d.LastError, &d.NextRetryAt, &d.CreatedAt, &d.DeliveredAt)
+	if err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// DeliveryFilter narrows the delivery log. A zero value matches every row.
+type DeliveryFilter struct {
+	Status   DeliveryStatus
+	Kind     DeliveryKind
+	TargetID string
+	Event    string
+	Skip     int
+	Take     int
+}
+
+func deliveryWhere(userID string, f DeliveryFilter) (string, []any) {
+	query := ` WHERE user_id = ?`
+	args := []any{userID}
+	if f.Status != "" {
+		query += ` AND status = ?`
+		args = append(args, f.Status)
+	}
+	if f.Kind != "" {
+		query += ` AND kind = ?`
+		args = append(args, f.Kind)
+	}
+	if f.TargetID != "" {
+		query += ` AND target_id = ?`
+		args = append(args, f.TargetID)
+	}
+	if f.Event != "" {
+		query += ` AND event = ?`
+		args = append(args, f.Event)
+	}
+	return query, args
+}
+
+func (db *DB) CountDeliveries(userID string, f DeliveryFilter) (int, error) {
+	where, args := deliveryWhere(userID, f)
+	var count int
+	err := db.conn.QueryRow(`SELECT COUNT(*) FROM notification_delivery`+where, args...).Scan(&count)
+	return count, err
+}
+
+func (db *DB) ListDeliveriesFiltered(userID string, f DeliveryFilter) ([]NotificationDelivery, error) {
+	where, args := deliveryWhere(userID, f)
+	query := `SELECT ` + deliveryColumns + ` FROM notification_delivery` + where + ` ORDER BY created_at DESC, id DESC`
+	if f.Take > 0 {
+		query += ` LIMIT ?`
+		args = append(args, f.Take)
+	}
+	if f.Skip > 0 {
+		query += ` OFFSET ?`
+		args = append(args, f.Skip)
+	}
+
+	rows, err := db.conn.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []NotificationDelivery
+	for rows.Next() {
+		d, err := scanDelivery(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
+func (db *DB) GetDelivery(id, userID string) (*NotificationDelivery, error) {
+	return scanDelivery(db.conn.QueryRow(
+		`SELECT `+deliveryColumns+` FROM notification_delivery WHERE id = ? AND user_id = ?`, id, userID,
+	))
+}
+
+// RetryDelivery requeues one failed delivery with a fresh attempt budget. It
+// reports false when the row does not exist or is not failed.
+func (db *DB) RetryDelivery(id, userID string, now int64) (bool, error) {
+	result, err := db.conn.Exec(
+		`UPDATE notification_delivery SET status = ?, attempts = 0, response_code = 0, last_error = NULL, next_retry_at = ?
+		 WHERE id = ? AND user_id = ? AND status = ?`,
+		DeliveryPending, now, id, userID, DeliveryFailed,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
 }

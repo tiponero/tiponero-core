@@ -395,7 +395,7 @@ func (h *AdminHandler) enqueueTest(userID string, kind database.DeliveryKind, ta
 		NextRetryAt: now,
 		CreatedAt:   now,
 	}
-	if err := h.db.EnqueueDelivery(delivery); err != nil {
+	if err := database.EnqueueDelivery(h.db, delivery); err != nil {
 		h.log.Error().Err(err).Msg("failed to enqueue test delivery")
 	}
 }

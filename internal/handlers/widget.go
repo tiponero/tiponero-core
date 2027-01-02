@@ -128,7 +128,7 @@ func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request
 
 	required := widgetRequiredConfirmations(widget, h.requiredConfirmations)
 
-	tx, err := createPayment(h.db, h.wallet, paymentRequest{
+	tx, err := createPayment(h.db, h.wallet, h.dispatcher, paymentRequest{
 		UserID:                user.ID,
 		Widget:                widget,
 		Amount:                amountRequested,
@@ -138,6 +138,7 @@ func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request
 		DonorName:             r.FormValue("donor_name"),
 		Note:                  r.FormValue("note"),
 		ConfirmationsRequired: &required,
+		RequiredConfirmations: required,
 		Expiry:                h.transactionExpiry,
 	})
 	if err != nil {
@@ -150,8 +151,6 @@ func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
-
-	h.dispatcher.EmitAsync(tx, database.EventPaymentCreated, required)
 
 	render(r.Context(), w, widgetviews.Payment(tx, widget, required), h.log)
 }

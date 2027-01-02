@@ -122,22 +122,35 @@ func (m *PaymentMonitor) expire() {
 		return
 	}
 
-	expired, err := m.db.ExpireOldTransactions()
-	if err != nil {
-		m.log.Error().Err(err).Msg("failed to expire old transactions")
-		return
-	}
-	if expired == 0 {
-		return
-	}
-	m.log.Info().Int64("count", expired).Msg("expired stale transactions")
-
+	expired := 0
 	for i := range expiring {
-		tx, err := m.db.GetTransaction(expiring[i].ID)
+		tx := expiring[i]
+		didExpire := false
+		err := m.db.InTx(func(q database.Querier) error {
+			changed, err := database.ExpireTransaction(q, tx.ID, now)
+			if err != nil || !changed {
+				return err
+			}
+			updated, err := database.GetTransaction(q, tx.ID)
+			if err != nil {
+				return err
+			}
+			if err := m.dispatcher.EmitWith(q, updated, database.EventPaymentExpired, m.requiredFor(*updated)); err != nil {
+				return err
+			}
+			didExpire = true
+			return nil
+		})
 		if err != nil {
+			m.log.Error().Err(err).Str("transaction_id", tx.ID).Msg("failed to expire transaction")
 			continue
 		}
-		m.dispatcher.EmitAsync(tx, database.EventPaymentExpired, m.requiredFor(*tx))
+		if didExpire {
+			expired++
+		}
+	}
+	if expired > 0 {
+		m.log.Info().Int("count", expired).Msg("expired stale transactions")
 	}
 }
 
@@ -194,13 +207,23 @@ func (m *PaymentMonitor) updateTransaction(tx database.Transaction, transfer tra
 		return
 	}
 
-	err := m.db.UpdateTransactionStatus(
-		tx.ID,
-		newStatus,
-		int(transfer.confirmations),
-		transfer.txHash,
-		received,
-	)
+	// Emit on every status change, and again on each new partial transfer.
+	// A confirmed row that only gains confirmations stays quiet. The state
+	// change and the queued events commit in one transaction.
+	shouldEmit := statusChanged || newStatus == database.StatusPartial
+	err := m.db.InTx(func(q database.Querier) error {
+		if err := database.UpdateTransactionStatus(q, tx.ID, newStatus, int(transfer.confirmations), transfer.txHash, received); err != nil {
+			return err
+		}
+		if !shouldEmit {
+			return nil
+		}
+		updated, err := database.GetTransaction(q, tx.ID)
+		if err != nil {
+			return err
+		}
+		return m.dispatcher.EmitWith(q, updated, eventForStatus(newStatus), required)
+	})
 	if err != nil {
 		m.log.Error().Err(err).Str("transaction_id", tx.ID).Msg("failed to update transaction")
 		return
@@ -212,20 +235,6 @@ func (m *PaymentMonitor) updateTransaction(tx database.Transaction, transfer tra
 		Uint64("confirmations", transfer.confirmations).
 		Uint64("received", transfer.amount).
 		Msg("transaction updated")
-
-	// Emit on every status change, and again on each new partial transfer.
-	// A confirmed row that only gains confirmations stays quiet.
-	shouldEmit := statusChanged || newStatus == database.StatusPartial
-	if !shouldEmit {
-		return
-	}
-
-	updated, err := m.db.GetTransaction(tx.ID)
-	if err != nil {
-		m.log.Error().Err(err).Str("transaction_id", tx.ID).Msg("failed to reload transaction for event")
-		return
-	}
-	m.dispatcher.EmitAsync(updated, eventForStatus(newStatus), required)
 }
 
 func (m *PaymentMonitor) maybeRevert(tx database.Transaction) {
@@ -250,18 +259,22 @@ func (m *PaymentMonitor) maybeRevert(tx database.Transaction) {
 		return
 	}
 
-	if err := m.db.UpdateTransactionStatus(tx.ID, database.StatusReverted, tx.Confirmations, tx.TxHash, tx.ReceivedAmount); err != nil {
+	err := m.db.InTx(func(q database.Querier) error {
+		if err := database.UpdateTransactionStatus(q, tx.ID, database.StatusReverted, tx.Confirmations, tx.TxHash, tx.ReceivedAmount); err != nil {
+			return err
+		}
+		updated, err := database.GetTransaction(q, tx.ID)
+		if err != nil {
+			return err
+		}
+		return m.dispatcher.EmitWith(q, updated, database.EventPaymentReverted, 0)
+	})
+	if err != nil {
 		m.log.Error().Err(err).Str("transaction_id", tx.ID).Msg("failed to mark transaction reverted")
 		return
 	}
 
 	m.log.Warn().Str("transaction_id", tx.ID).Msg("0-conf payment left the mempool, marked reverted")
-
-	updated, err := m.db.GetTransaction(tx.ID)
-	if err != nil {
-		return
-	}
-	m.dispatcher.EmitAsync(updated, database.EventPaymentReverted, 0)
 }
 
 func (m *PaymentMonitor) requiredFor(tx database.Transaction) int {

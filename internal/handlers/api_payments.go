@@ -109,7 +109,12 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		isPayment = widget.Mode == database.ModePayment
 	}
 
-	tx, err := createPayment(h.db, h.wallet, paymentRequest{
+	required := h.requiredConfirmations
+	if confirmations != nil {
+		required = *confirmations
+	}
+
+	tx, err := createPayment(h.db, h.wallet, h.dispatcher, paymentRequest{
 		UserID:                userID,
 		Widget:                widget,
 		Amount:                amount,
@@ -122,6 +127,7 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		RedirectURL:           redirect,
 		Metadata:              string(body.Metadata),
 		ConfirmationsRequired: confirmations,
+		RequiredConfirmations: required,
 		Expiry:                expiry,
 		IsTest:                body.IsTest,
 	})
@@ -134,9 +140,6 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, "failed to create transaction")
 		return
 	}
-
-	required := requiredConfirmationsFor(tx, h.requiredConfirmations)
-	h.dispatcher.EmitAsync(tx, database.EventPaymentCreated, required)
 
 	writeJSON(w, http.StatusCreated, map[string]any{"data": h.transactionResponse(tx, required)})
 }

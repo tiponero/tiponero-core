@@ -10,6 +10,7 @@ import (
 
 	"github.com/tiponero/tiponero-core/internal/database"
 	"github.com/tiponero/tiponero-core/internal/monero"
+	"github.com/tiponero/tiponero-core/internal/services"
 )
 
 type paymentRequest struct {
@@ -26,13 +27,14 @@ type paymentRequest struct {
 	CallbackURL           string
 	Metadata              string
 	ConfirmationsRequired *int
+	RequiredConfirmations int
 	Expiry                time.Duration
 	IsTest                bool
 }
 
 var errWalletUnavailable = errors.New("wallet unavailable")
 
-func createPayment(db *database.DB, wallet *monero.ClientHolder, p paymentRequest) (*database.Transaction, error) {
+func createPayment(db *database.DB, wallet *monero.ClientHolder, dispatcher *services.Dispatcher, p paymentRequest) (*database.Transaction, error) {
 	labelBytes := make([]byte, 16)
 	_, _ = rand.Read(labelBytes)
 	label := fmt.Sprintf("tx-%s", hex.EncodeToString(labelBytes))
@@ -76,8 +78,14 @@ func createPayment(db *database.DB, wallet *monero.ClientHolder, p paymentReques
 		tx.IsPayment = p.Widget.Mode == database.ModePayment
 	}
 
-	if err := db.CreateTransaction(tx); err != nil {
-		return nil, fmt.Errorf("persist transaction: %w", err)
+	err = db.InTx(func(q database.Querier) error {
+		if err := database.InsertTransaction(q, tx); err != nil {
+			return fmt.Errorf("persist transaction: %w", err)
+		}
+		return dispatcher.EmitWith(q, tx, database.EventPaymentCreated, p.RequiredConfirmations)
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return tx, nil

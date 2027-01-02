@@ -169,23 +169,36 @@ func NewDispatcher(db *database.DB, hostURL string, log zerolog.Logger) *Dispatc
 	return &Dispatcher{db: db, log: log.With().Str("component", "dispatcher").Logger(), hostURL: hostURL}
 }
 
-func (d *Dispatcher) Emit(tx *database.Transaction, eventType string, requiredConfirmations int) {
+// Emit queues one event in its own transaction. Production state changes call
+// EmitWith inside the transaction that writes the change.
+func (d *Dispatcher) Emit(tx *database.Transaction, eventType string, requiredConfirmations int) error {
 	if d == nil || d.db == nil || tx == nil {
-		return
+		return nil
+	}
+	return d.db.InTx(func(q database.Querier) error {
+		return d.EmitWith(q, tx, eventType, requiredConfirmations)
+	})
+}
+
+// EmitWith writes one queued delivery per subscribed endpoint in the caller's
+// transaction, so the state change and its events commit or roll back
+// together. A nil Dispatcher queues nothing.
+func (d *Dispatcher) EmitWith(q database.Querier, tx *database.Transaction, eventType string, requiredConfirmations int) error {
+	if d == nil || q == nil || tx == nil {
+		return nil
 	}
 
 	event := BuildEvent(tx, eventType, requiredConfirmations, d.hostURL)
 	payload, err := json.Marshal(event)
 	if err != nil {
-		d.log.Error().Err(err).Str("event", eventType).Msg("failed to marshal event")
-		return
+		return fmt.Errorf("marshal event: %w", err)
 	}
 
 	now := time.Now().Unix()
 
-	webhooks, err := d.db.ListActiveWebhooks(tx.UserID)
+	webhooks, err := database.ListActiveWebhooks(q, tx.UserID)
 	if err != nil {
-		d.log.Error().Err(err).Msg("failed to list webhooks")
+		return fmt.Errorf("list webhooks: %w", err)
 	}
 	for _, w := range webhooks {
 		if !database.Subscribes(w.Events, eventType) {
@@ -202,14 +215,14 @@ func (d *Dispatcher) Emit(tx *database.Transaction, eventType string, requiredCo
 			NextRetryAt: now,
 			CreatedAt:   now,
 		}
-		if err := d.db.EnqueueDelivery(delivery); err != nil {
-			d.log.Error().Err(err).Str("webhook_id", w.ID).Msg("failed to enqueue webhook delivery")
+		if err := database.EnqueueDelivery(q, delivery); err != nil {
+			return fmt.Errorf("enqueue webhook delivery: %w", err)
 		}
 	}
 
-	channels, err := d.db.ListActiveChannels(tx.UserID)
+	channels, err := database.ListActiveChannels(q, tx.UserID)
 	if err != nil {
-		d.log.Error().Err(err).Msg("failed to list channels")
+		return fmt.Errorf("list channels: %w", err)
 	}
 	for _, c := range channels {
 		if !database.Subscribes(c.Events, eventType) {
@@ -226,22 +239,9 @@ func (d *Dispatcher) Emit(tx *database.Transaction, eventType string, requiredCo
 			NextRetryAt: now,
 			CreatedAt:   now,
 		}
-		if err := d.db.EnqueueDelivery(delivery); err != nil {
-			d.log.Error().Err(err).Str("channel_id", c.ID).Msg("failed to enqueue channel delivery")
+		if err := database.EnqueueDelivery(q, delivery); err != nil {
+			return fmt.Errorf("enqueue channel delivery: %w", err)
 		}
 	}
-}
-
-func (d *Dispatcher) EmitAsync(tx *database.Transaction, eventType string, requiredConfirmations int) {
-	if d == nil {
-		return
-	}
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				d.log.Error().Interface("panic", r).Str("event", eventType).Msg("dispatcher panic")
-			}
-		}()
-		d.Emit(tx, eventType, requiredConfirmations)
-	}()
+	return nil
 }
