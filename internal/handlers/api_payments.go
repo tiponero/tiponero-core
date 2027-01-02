@@ -158,7 +158,7 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, errIdempotencyConflict):
 			apiError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request")
-		case errors.Is(err, errWalletUnavailable) || strings.Contains(err.Error(), errWalletUnavailable.Error()):
+		case errors.Is(err, errWalletUnavailable):
 			apiError(w, http.StatusServiceUnavailable, "wallet is not configured")
 		default:
 			h.log.Error().Err(err).Msg("api: failed to create transaction")
