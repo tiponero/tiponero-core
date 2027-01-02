@@ -129,10 +129,11 @@ type transactionJSON struct {
 	TxHash                string  `json:"tx_hash"`
 	Description           string  `json:"description"`
 	RedirectURL           string  `json:"redirect_url"`
-	ConfirmationsRequired *int    `json:"confirmations_required"`
-	RemainingAmount       int64   `json:"remaining_amount"`
-	IsTest                bool    `json:"is_test"`
-	CreatedAt             int64   `json:"created_at"`
+	ConfirmationsRequired *int            `json:"confirmations_required"`
+	RemainingAmount       int64           `json:"remaining_amount"`
+	IsTest                bool            `json:"is_test"`
+	Metadata              json.RawMessage `json:"metadata,omitempty"`
+	CreatedAt             int64           `json:"created_at"`
 	UpdatedAt             int64   `json:"updated_at"`
 	ConfirmedAt           int64   `json:"confirmed_at"`
 	ExpiresAt             int64   `json:"expires_at"`
@@ -142,6 +143,10 @@ func toTransactionJSON(t *database.Transaction) transactionJSON {
 	xmr := strconv.FormatFloat(float64(t.Amount)/1e12, 'f', -1, 64)
 	received := t.ReceivedAmount
 	receivedXMR := strconv.FormatFloat(float64(received)/1e12, 'f', -1, 64)
+	var metadata json.RawMessage
+	if t.Metadata != "" && json.Valid([]byte(t.Metadata)) {
+		metadata = json.RawMessage(t.Metadata)
+	}
 	return transactionJSON{
 		ID:                    t.ID,
 		WidgetID:              t.WidgetID.String,
@@ -163,6 +168,7 @@ func toTransactionJSON(t *database.Transaction) transactionJSON {
 		ConfirmationsRequired: t.ConfirmationsRequired,
 		RemainingAmount:       remainingAmount(t),
 		IsTest:                t.IsTest,
+		Metadata:              metadata,
 		CreatedAt:             t.CreatedAt,
 		UpdatedAt:             t.UpdatedAt,
 		ConfirmedAt:           t.ConfirmedAt,

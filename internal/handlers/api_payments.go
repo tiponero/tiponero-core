@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -20,29 +21,48 @@ const (
 	maxExpiry        = 30 * 24 * 3600
 )
 
+type createTransactionRequest struct {
+	WidgetID      string          `json:"widget_id"`
+	Amount        *float64        `json:"amount"`
+	AmountXMR     *float64        `json:"amount_xmr"`
+	AmountFiat    *float64        `json:"amount_fiat"`
+	Currency      string          `json:"currency"`
+	Description   string          `json:"description"`
+	DonorName     string          `json:"donor_name"`
+	Note          string          `json:"note"`
+	RedirectURL   string          `json:"redirect_url"`
+	Metadata      json.RawMessage `json:"metadata"`
+	ExpiresIn     int64           `json:"expires_in"`
+	Confirmations *int            `json:"confirmations"`
+	IsTest        bool            `json:"is_test"`
+}
+
 // CreateTransaction creates a payment request. A widget is optional: without
-// one the request is standalone and gets its own hosted payment page.
+// one the request is standalone and gets its own hosted payment page. An
+// Idempotency-Key header makes a retry return the original payment.
 func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 
-	var body struct {
-		WidgetID      string          `json:"widget_id"`
-		Amount        *float64        `json:"amount"`
-		AmountXMR     *float64        `json:"amount_xmr"`
-		AmountFiat    *float64        `json:"amount_fiat"`
-		Currency      string          `json:"currency"`
-		Description   string          `json:"description"`
-		DonorName     string          `json:"donor_name"`
-		Note          string          `json:"note"`
-		RedirectURL   string          `json:"redirect_url"`
-		Metadata      json.RawMessage `json:"metadata"`
-		ExpiresIn     int64           `json:"expires_in"`
-		Confirmations *int            `json:"confirmations"`
-		IsTest        bool            `json:"is_test"`
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(idempotencyKey) > maxIdempotencyKeyLength {
+		apiError(w, http.StatusBadRequest, fmt.Sprintf("Idempotency-Key must be at most %d characters", maxIdempotencyKeyLength))
+		return
 	}
+
+	var body createTransactionRequest
 	if err := decodeJSON(r, &body); err != nil {
 		apiError(w, http.StatusBadRequest, "invalid JSON body")
 		return
+	}
+
+	requestHash := ""
+	if idempotencyKey != "" {
+		canonical, err := json.Marshal(body)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		requestHash = requestFingerprint(canonical)
 	}
 
 	var widget *database.Widget
@@ -114,7 +134,7 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		required = *confirmations
 	}
 
-	tx, err := createPayment(h.db, h.wallet, h.dispatcher, paymentRequest{
+	tx, replayed, err := createPayment(h.db, h.wallet, h.dispatcher, paymentRequest{
 		UserID:                userID,
 		Widget:                widget,
 		Amount:                amount,
@@ -130,18 +150,27 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		RequiredConfirmations: required,
 		Expiry:                expiry,
 		IsTest:                body.IsTest,
+		IdempotencyScope:      "user:" + userID,
+		IdempotencyKey:        idempotencyKey,
+		RequestHash:           requestHash,
 	})
 	if err != nil {
-		if err == errWalletUnavailable || strings.Contains(err.Error(), errWalletUnavailable.Error()) {
+		switch {
+		case errors.Is(err, errIdempotencyConflict):
+			apiError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request")
+		case errors.Is(err, errWalletUnavailable) || strings.Contains(err.Error(), errWalletUnavailable.Error()):
 			apiError(w, http.StatusServiceUnavailable, "wallet is not configured")
-			return
+		default:
+			h.log.Error().Err(err).Msg("api: failed to create transaction")
+			apiError(w, http.StatusInternalServerError, "failed to create transaction")
 		}
-		h.log.Error().Err(err).Msg("api: failed to create transaction")
-		apiError(w, http.StatusInternalServerError, "failed to create transaction")
 		return
 	}
+	if replayed {
+		w.Header().Set("Idempotent-Replayed", "true")
+	}
 
-	writeJSON(w, http.StatusCreated, map[string]any{"data": h.transactionResponse(tx, required)})
+	writeJSON(w, http.StatusCreated, map[string]any{"data": h.transactionResponse(tx, requiredConfirmationsFor(tx, h.requiredConfirmations))})
 }
 
 func (h *APIHandler) resolveAmount(amount, amountXMR, amountFiat *float64, currency string, widget *database.Widget) (int64, float64, string, error) {
@@ -231,6 +260,9 @@ func (h *APIHandler) transactionResponse(tx *database.Transaction, required int)
 		out["payment_url"] = fmt.Sprintf("%s/pay/%s", h.hostURL, tx.ID)
 		out["qr_url"] = fmt.Sprintf("%s/pay/%s/qr", h.hostURL, tx.ID)
 		out["status_url"] = fmt.Sprintf("%s/pay/%s/status", h.hostURL, tx.ID)
+	}
+	if tx.Metadata != "" && json.Valid([]byte(tx.Metadata)) {
+		out["metadata"] = json.RawMessage(tx.Metadata)
 	}
 	return out
 }
