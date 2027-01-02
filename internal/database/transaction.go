@@ -6,7 +6,13 @@ import (
 )
 
 func (db *DB) CreateTransaction(t *Transaction) error {
-	return db.conn.QueryRow(
+	return InsertTransaction(db, t)
+}
+
+// InsertTransaction writes one transaction row. Pass a *sql.Tx as q to commit
+// it with the idempotency record and the event it queues.
+func InsertTransaction(q Querier, t *Transaction) error {
+	return q.QueryRow(
 		`INSERT INTO "transaction" (user_id, widget_id, subaddress, subaddress_index,
 		 amount, received_amount, fiat_amount, fiat_currency, status, confirmations,
 		 is_payment, donor_name, note, tx_hash, description, redirect_url, callback_url, metadata,
@@ -22,7 +28,13 @@ func (db *DB) CreateTransaction(t *Transaction) error {
 }
 
 func (db *DB) GetTransaction(id string) (*Transaction, error) {
-	return db.scanTransaction(db.conn.QueryRow(
+	return GetTransaction(db, id)
+}
+
+// GetTransaction reads one transaction row. Pass a *sql.Tx as q to read the row
+// written earlier in the same transaction.
+func GetTransaction(q Querier, id string) (*Transaction, error) {
+	return scanTransaction(q.QueryRow(
 		`SELECT `+transactionColumns+` FROM "transaction" WHERE id = ?`, id,
 	))
 }
@@ -114,14 +126,16 @@ func (db *DB) GetActiveTransactions() ([]Transaction, error) {
 }
 
 func (db *DB) UpdateTransactionStatus(id string, status TransactionStatus, confirmations int, txHash string, receivedAmount int64) error {
-	tx, err := db.conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
+	return db.InTx(func(q Querier) error {
+		return UpdateTransactionStatus(q, id, status, confirmations, txHash, receivedAmount)
+	})
+}
 
+// UpdateTransactionStatus writes the new state. Pass a *sql.Tx as q so the
+// queued event commits with it.
+func UpdateTransactionStatus(q Querier, id string, status TransactionStatus, confirmations int, txHash string, receivedAmount int64) error {
 	var previous TransactionStatus
-	if err := tx.QueryRow(`SELECT status FROM "transaction" WHERE id = ?`, id).Scan(&previous); err != nil {
+	if err := q.QueryRow(`SELECT status FROM "transaction" WHERE id = ?`, id).Scan(&previous); err != nil {
 		return err
 	}
 
@@ -134,35 +148,39 @@ func (db *DB) UpdateTransactionStatus(id string, status TransactionStatus, confi
 		revertedAt = now
 	}
 
-	if _, err := tx.Exec(
+	_, err := q.Exec(
 		`UPDATE "transaction" SET status = ?, confirmations = ?, tx_hash = ?, received_amount = ?, updated_at = ?,
 		 confirmed_at = COALESCE(?, confirmed_at), reverted_at = COALESCE(?, reverted_at)
 		 WHERE id = ?`,
 		status, confirmations, nullStr(txHash), receivedAmount, now, confirmedAt, revertedAt, id,
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func (db *DB) MarkTransactionTest(id string) error {
-	_, err := db.conn.Exec(`UPDATE "transaction" SET is_test = 1 WHERE id = ?`, id)
+	)
 	return err
 }
 
-// ExpireOldTransactions closes unpaid requests. The received amount stays on
-// the row, so the merchant still sees a partial payment after expiry.
-func (db *DB) ExpireOldTransactions() (int64, error) {
-	now := time.Now().Unix()
-	result, err := db.conn.Exec(
+func (db *DB) MarkTransactionTest(id string) error {
+	return MarkTransactionTest(db, id)
+}
+
+// MarkTransactionTest flags a row as test data. Pass a *sql.Tx as q so the flag
+// commits with the status change.
+func MarkTransactionTest(q Querier, id string) error {
+	_, err := q.Exec(`UPDATE "transaction" SET is_test = 1 WHERE id = ?`, id)
+	return err
+}
+
+// ExpireTransaction closes one unpaid request if it is still open. It reports
+// false when another path already changed the row.
+func ExpireTransaction(q Querier, id string, now int64) (bool, error) {
+	result, err := q.Exec(
 		`UPDATE "transaction" SET status = ?, updated_at = ?
-		 WHERE status IN (?, ?) AND expires_at < ?`,
-		StatusExpired, now, StatusPending, StatusPartial, now,
+		 WHERE id = ? AND status IN (?, ?) AND expires_at < ?`,
+		StatusExpired, now, id, StatusPending, StatusPartial, now,
 	)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
-	return result.RowsAffected()
+	n, err := result.RowsAffected()
+	return n > 0, err
 }
 
 func (db *DB) GetTransactionStats(userID string) (*TransactionStats, error) {

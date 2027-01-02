@@ -195,20 +195,23 @@ func (h *AdminHandler) MockPay(w http.ResponseWriter, r *http.Request) {
 		received = 1000000000
 	}
 
-	if err := h.db.MarkTransactionTest(tx.ID); err != nil {
-		h.log.Error().Err(err).Msg("failed to flag mock payment as test data")
-		http.Error(w, "Failed to mock payment", http.StatusInternalServerError)
-		return
-	}
-	if err := h.db.UpdateTransactionStatus(tx.ID, database.StatusConfirmed, required, "mock", received); err != nil {
+	err = h.db.InTx(func(q database.Querier) error {
+		if err := database.MarkTransactionTest(q, tx.ID); err != nil {
+			return err
+		}
+		if err := database.UpdateTransactionStatus(q, tx.ID, database.StatusConfirmed, required, "mock", received); err != nil {
+			return err
+		}
+		updated, err := database.GetTransaction(q, tx.ID)
+		if err != nil {
+			return err
+		}
+		return h.dispatcher.EmitWith(q, updated, database.EventPaymentConfirmed, required)
+	})
+	if err != nil {
 		h.log.Error().Err(err).Msg("failed to mock a payment")
 		http.Error(w, "Failed to mock payment", http.StatusInternalServerError)
 		return
-	}
-
-	updated, err := h.db.GetTransaction(tx.ID)
-	if err == nil {
-		h.dispatcher.EmitAsync(updated, database.EventPaymentConfirmed, required)
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/admin/transactions/%s?toast=mock", tx.ID), http.StatusSeeOther)

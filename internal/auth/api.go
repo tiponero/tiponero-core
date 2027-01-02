@@ -15,6 +15,19 @@ type APIKeyAuthenticator struct {
 	db *database.DB
 }
 
+const keyIDKey contextKey = "apiKeyID"
+
+// KeyIDFromContext returns the authenticated API key ID.
+func KeyIDFromContext(ctx context.Context) string {
+	keyID, _ := ctx.Value(keyIDKey).(string)
+	return keyID
+}
+
+// ContextWithKeyID stores the API key ID in the context.
+func ContextWithKeyID(ctx context.Context, keyID string) context.Context {
+	return context.WithValue(ctx, keyIDKey, keyID)
+}
+
 func NewAPIKeyAuthenticator(db *database.DB) *APIKeyAuthenticator {
 	return &APIKeyAuthenticator{db: db}
 }
@@ -61,7 +74,8 @@ func (a *APIKeyAuthenticator) RequireAPIKey(next http.Handler) http.Handler {
 
 		go func() { _ = a.db.TouchAPIKey(matched.ID) }()
 
-		ctx := context.WithValue(r.Context(), userIDKey, matched.UserID)
+		ctx := ContextWithUserID(r.Context(), matched.UserID)
+		ctx = ContextWithKeyID(ctx, matched.ID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

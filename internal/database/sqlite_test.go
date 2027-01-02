@@ -161,12 +161,18 @@ func TestExpirePartial(t *testing.T) {
 		t.Fatalf("CreateTransaction: %v", err)
 	}
 
-	expired, err := db.ExpireOldTransactions()
+	err := db.InTx(func(q Querier) error {
+		expired, err := ExpireTransaction(q, tx.ID, time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if !expired {
+			t.Fatal("ExpireTransaction reported no change")
+		}
+		return nil
+	})
 	if err != nil {
-		t.Fatalf("ExpireOldTransactions: %v", err)
-	}
-	if expired != 1 {
-		t.Fatalf("expired = %d, want 1", expired)
+		t.Fatalf("ExpireTransaction: %v", err)
 	}
 
 	got, err := db.GetTransaction(tx.ID)

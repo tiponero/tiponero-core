@@ -86,7 +86,9 @@ func TestWebhookDeliverySignsBodyAndHeaders(t *testing.T) {
 	}
 
 	dispatcher := NewDispatcher(db, "https://tiponero.example", zerolog.Nop())
-	dispatcher.Emit(testEventTx(user.ID), database.EventPaymentConfirmed, 10)
+	if err := dispatcher.Emit(testEventTx(user.ID), database.EventPaymentConfirmed, 10); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
 
 	worker := NewDeliveryWorker(db, key, zerolog.Nop())
 	worker.drain()
@@ -142,7 +144,9 @@ func TestWebhookDeliveryRetriesThenFails(t *testing.T) {
 	_ = db.UpdateWebhook(hook)
 
 	dispatcher := NewDispatcher(db, "https://tiponero.example", zerolog.Nop())
-	dispatcher.Emit(testEventTx(user.ID), database.EventPaymentConfirmed, 10)
+	if err := dispatcher.Emit(testEventTx(user.ID), database.EventPaymentConfirmed, 10); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
 
 	deliveries, err := db.DueDeliveries(time.Now().Unix(), 10)
 	if err != nil || len(deliveries) != 1 {
@@ -199,7 +203,9 @@ func TestDispatcherOnlyQueuesSubscribedEvents(t *testing.T) {
 	}
 
 	dispatcher := NewDispatcher(db, "https://tiponero.example", zerolog.Nop())
-	dispatcher.Emit(testEventTx(user.ID), database.EventPaymentPartial, 10)
+	if err := dispatcher.Emit(testEventTx(user.ID), database.EventPaymentPartial, 10); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
 
 	rows, _ := db.ListDeliveries(user.ID, 10)
 	if len(rows) != 1 || rows[0].Kind != database.DeliveryKindChannel {
@@ -228,7 +234,9 @@ func TestSlackChannelReceivesMessage(t *testing.T) {
 	}
 
 	dispatcher := NewDispatcher(db, "https://tiponero.example", zerolog.Nop())
-	dispatcher.Emit(testEventTx(user.ID), database.EventPaymentConfirmed, 10)
+	if err := dispatcher.Emit(testEventTx(user.ID), database.EventPaymentConfirmed, 10); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
 
 	worker := NewDeliveryWorker(db, key, zerolog.Nop())
 	worker.drain()

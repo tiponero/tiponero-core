@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -66,7 +67,7 @@ func (h *WidgetHandler) Home(w http.ResponseWriter, r *http.Request) {
 	}
 
 	goal := h.goalProgress(widget)
-	render(r.Context(), w, widgetviews.Home(widget, user, goal), h.log)
+	render(r.Context(), w, widgetviews.Home(widget, user, goal, randomToken()), h.log)
 }
 
 func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
@@ -128,30 +129,43 @@ func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request
 
 	required := widgetRequiredConfirmations(widget, h.requiredConfirmations)
 
-	tx, err := createPayment(h.db, h.wallet, paymentRequest{
+	donorName := r.FormValue("donor_name")
+	note := r.FormValue("note")
+	idempotencyKey := strings.TrimSpace(r.FormValue("idempotency_key"))
+	requestHash := ""
+	if idempotencyKey != "" {
+		requestHash = requestFingerprint([]byte(fmt.Sprintf("amount=%d\ndonor=%s\nnote=%s", amountRequested, donorName, note)))
+	}
+
+	tx, _, err := createPayment(h.db, h.wallet, h.dispatcher, paymentRequest{
 		UserID:                user.ID,
 		Widget:                widget,
 		Amount:                amountRequested,
 		FiatAmount:            fiatAmount,
 		FiatCurrency:          fiatCurrency,
 		IsPayment:             widget.Mode == database.ModePayment,
-		DonorName:             r.FormValue("donor_name"),
-		Note:                  r.FormValue("note"),
+		DonorName:             donorName,
+		Note:                  note,
 		ConfirmationsRequired: &required,
+		RequiredConfirmations: required,
 		Expiry:                h.transactionExpiry,
+		IdempotencyScope:      "widget:" + widgetID,
+		IdempotencyKey:        idempotencyKey,
+		RequestHash:           requestHash,
 	})
 	if err != nil {
-		if errors.Is(err, errWalletUnavailable) {
+		switch {
+		case errors.Is(err, errIdempotencyConflict):
+			render(r.Context(), w, widgetviews.Error(widget, "This payment form was already sent with different details. Reload the page to start a new payment."), h.log)
+		case errors.Is(err, errWalletUnavailable):
 			h.log.Warn().Msg("transaction attempt but wallet RPC is not configured")
 			render(r.Context(), w, widgetviews.Error(widget, "Payments are not available yet. The wallet has not been configured."), h.log)
-		} else {
+		default:
 			h.log.Error().Err(err).Msg("failed to create transaction")
 			render(r.Context(), w, widgetviews.Error(widget, "Wallet is currently unavailable. Please try again later."), h.log)
 		}
 		return
 	}
-
-	h.dispatcher.EmitAsync(tx, database.EventPaymentCreated, required)
 
 	render(r.Context(), w, widgetviews.Payment(tx, widget, required), h.log)
 }

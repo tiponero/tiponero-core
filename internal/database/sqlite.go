@@ -166,6 +166,16 @@ func (db *DB) initSchema() error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_delivery_due ON notification_delivery(status, next_retry_at);
 	CREATE INDEX IF NOT EXISTS idx_delivery_target ON notification_delivery(target_id);
+
+	CREATE TABLE IF NOT EXISTS idempotency_key (
+		scope          TEXT NOT NULL,
+		"key"          TEXT NOT NULL,
+		request_hash   TEXT NOT NULL,
+		transaction_id TEXT NOT NULL REFERENCES "transaction"(id) ON DELETE CASCADE,
+		created_at     INTEGER NOT NULL,
+		PRIMARY KEY (scope, "key")
+	);
+	CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_key(created_at);
 	`
 
 	if _, err := db.conn.Exec(schema); err != nil {

@@ -103,6 +103,9 @@ func (w *DeliveryWorker) Run(ctx context.Context) {
 			if err := w.db.PruneDeliveries(time.Now().Add(-deliveryLogAge).Unix()); err != nil {
 				w.log.Error().Err(err).Msg("failed to prune delivery log")
 			}
+			if _, err := w.db.PruneIdempotencyKeys(time.Now()); err != nil {
+				w.log.Error().Err(err).Msg("failed to prune idempotency keys")
+			}
 		}
 	}
 }

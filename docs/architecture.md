@@ -262,7 +262,7 @@ Security properties of the current design:
 - Session cookies use `HttpOnly`, `SameSite=Lax`, and `Secure` when `BASE_URL` starts with `https`.
 - Admin forms carry a CSRF token that matches the `tiponero_csrf` cookie. The session cookie also uses `SameSite=Lax`.
 - The app sets no security headers. Do not add `X-Frame-Options` for `/widget/*`, because sites embed the widget in iframes.
-- A per-IP rate limiter covers login, the admin panel, widget creation, and the API.
+- A per-IP rate limiter covers login, the admin panel, and widget creation. The API is rate limited per API key, with a per-IP bound on failed authentications.
 - Badge and status reads are not rate limited.
 - `monero-wallet-rpc` must stay on a private network. It holds the wallet keys and accepts commands.
 

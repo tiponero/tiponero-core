@@ -39,15 +39,15 @@ func formatPresetAmount(amount float64) string {
 	return strconv.FormatFloat(amount, 'f', -1, 64)
 }
 
-templ Home(w *database.Widget, user *database.User, goal Goal) {
+templ Home(w *database.Widget, user *database.User, goal Goal, idempotencyKey string) {
 	if w.Mode == database.ModePayment {
-		@paymentHome(w, user, goal)
+		@paymentHome(w, user, goal, idempotencyKey)
 	} else {
-		@donationHome(w, user, goal)
+		@donationHome(w, user, goal, idempotencyKey)
 	}
 }
 
-templ donationHome(w *database.Widget, user *database.User, goal Goal) {
+templ donationHome(w *database.Widget, user *database.User, goal Goal, idempotencyKey string) {
 	@layouts.WidgetPage(user.DisplayName+" - Donate", w.Theme, w.PrimaryColor) {
 		<div class="w-full max-w-sm mx-auto">
 			<div class="bg-gray-50 dark:bg-surface-container-low/80 dark:backdrop-blur rounded-xl p-8 dark:shadow-[inset_1px_1px_0_0_rgba(57,57,57,0.1)]">
@@ -74,6 +74,7 @@ templ donationHome(w *database.Widget, user *database.User, goal Goal) {
 						x-data="{ amount: '' }"
 					}
 				>
+					<input type="hidden" name="idempotency_key" value={ idempotencyKey }/>
 					<div>
 						<label class="text-xs font-mono uppercase tracking-widest text-gray-400 dark:text-on-surface-variant mb-2 block">Amount</label>
 						if len(widgetPresetAmounts(w)) > 0 {
@@ -127,7 +128,7 @@ templ donationHome(w *database.Widget, user *database.User, goal Goal) {
 	}
 }
 
-templ paymentHome(w *database.Widget, user *database.User, goal Goal) {
+templ paymentHome(w *database.Widget, user *database.User, goal Goal, idempotencyKey string) {
 	@layouts.WidgetPage(user.DisplayName+" - Pay", w.Theme, w.PrimaryColor) {
 		<div class="w-full max-w-sm mx-auto">
 			<div class="bg-gray-50 dark:bg-surface-container-low/80 dark:backdrop-blur rounded-xl p-8 dark:shadow-[inset_1px_1px_0_0_rgba(57,57,57,0.1)]">
@@ -163,6 +164,7 @@ templ paymentHome(w *database.Widget, user *database.User, goal Goal) {
 					action={ templ.SafeURL("/widget/" + w.ID + "/donate") }
 					class="space-y-5"
 				>
+					<input type="hidden" name="idempotency_key" value={ idempotencyKey }/>
 					if len(widgetPresetAmounts(w)) > 0 {
 						<input type="hidden" name="amount" value={ formatPresetAmount(widgetPresetAmounts(w)[0]) }/>
 					}

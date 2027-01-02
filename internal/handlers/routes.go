@@ -98,7 +98,9 @@ func NewRouter(d Deps) *chi.Mux {
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(apiAuthFailureLimit(d.TrustProxy, apiAuthFailuresPerMinute, apiAuthFailureWindow, d.Log))
 		r.Use(apiAuth.RequireAPIKey)
+		r.Use(apiKeyRateLimit(apiKeyRequestsPerMinute, apiKeyRateWindow, d.Log))
 		r.Get("/widgets", api.ListWidgets)
 		r.Post("/widgets", api.CreateWidget)
 		r.Get("/widgets/{id}", api.GetWidget)
@@ -117,7 +119,13 @@ func NewRouter(d Deps) *chi.Mux {
 		r.Delete("/keys/{id}", api.DeleteAPIKey)
 		r.Get("/webhooks", api.ListWebhooks)
 		r.Post("/webhooks", api.CreateWebhook)
+		r.Get("/webhooks/{id}", api.GetWebhook)
+		r.Patch("/webhooks/{id}", api.UpdateWebhook)
 		r.Delete("/webhooks/{id}", api.DeleteWebhook)
+		r.Post("/webhooks/{id}/rotate", api.RotateWebhookSecret)
+		r.Post("/webhooks/{id}/test", api.TestWebhook)
+		r.Get("/deliveries", api.ListDeliveries)
+		r.Post("/deliveries/{id}/retry", api.RetryDelivery)
 	})
 
 	r.Route("/widget", func(r chi.Router) {

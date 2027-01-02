@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -235,5 +236,103 @@ func TestWidgetPaymentAmount(t *testing.T) {
 				t.Fatalf("widgetPaymentAmount(%q) = (%d, %v), want (%d, %v)", tt.presets, got, ok, tt.want, tt.ok)
 			}
 		})
+	}
+}
+
+func TestWidgetDonationIdempotencyReplaysForm(t *testing.T) {
+	db, user, widget := newWidgetTestDB(t, database.ModeDonation, `[0.01,0.05]`)
+	srv := newFakeWalletRPC(t)
+	h := NewWidgetHandler(Deps{
+		DB:                    db,
+		Wallet:                monero.NewClientHolder(monero.NewClient(srv.URL, "", "")),
+		Price:                 fakePrice{},
+		HostURL:               "http://example.test",
+		RequiredConfirmations: 10,
+		TransactionExpiry:     time.Hour,
+		Log:                   zerolog.Nop(),
+	})
+	form := url.Values{"amount": {"0.25"}, "idempotency_key": {"tok-1"}}
+
+	first := postDonation(t, h, widget.ID, form)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status = %d, body = %s", first.Code, first.Body.String())
+	}
+	second := postDonation(t, h, widget.ID, form)
+	if second.Code != http.StatusOK {
+		t.Fatalf("second status = %d, body = %s", second.Code, second.Body.String())
+	}
+
+	txs, err := db.ListTransactions(user.ID, database.TransactionFilter{})
+	if err != nil {
+		t.Fatalf("ListTransactions: %v", err)
+	}
+	if len(txs) != 1 {
+		t.Fatalf("transactions = %d, want 1", len(txs))
+	}
+}
+
+func TestWidgetDonationIdempotencyRejectsChangedForm(t *testing.T) {
+	db, user, widget := newWidgetTestDB(t, database.ModeDonation, `[0.01,0.05]`)
+	srv := newFakeWalletRPC(t)
+	h := NewWidgetHandler(Deps{
+		DB:                    db,
+		Wallet:                monero.NewClientHolder(monero.NewClient(srv.URL, "", "")),
+		Price:                 fakePrice{},
+		HostURL:               "http://example.test",
+		RequiredConfirmations: 10,
+		TransactionExpiry:     time.Hour,
+		Log:                   zerolog.Nop(),
+	})
+
+	first := postDonation(t, h, widget.ID, url.Values{"amount": {"0.25"}, "idempotency_key": {"tok-2"}})
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status = %d", first.Code)
+	}
+	second := postDonation(t, h, widget.ID, url.Values{"amount": {"0.5"}, "idempotency_key": {"tok-2"}})
+	if second.Code != http.StatusOK {
+		t.Fatalf("second status = %d", second.Code)
+	}
+	if !strings.Contains(second.Body.String(), "already sent with different details") {
+		t.Fatalf("conflict did not render the error view: %s", second.Body.String())
+	}
+
+	txs, err := db.ListTransactions(user.ID, database.TransactionFilter{})
+	if err != nil {
+		t.Fatalf("ListTransactions: %v", err)
+	}
+	if len(txs) != 1 {
+		t.Fatalf("transactions = %d, want 1", len(txs))
+	}
+}
+
+func TestWidgetHomeRendersIdempotencyToken(t *testing.T) {
+	db, _, widget := newWidgetTestDB(t, database.ModeDonation, `[0.01]`)
+	srv := newFakeWalletRPC(t)
+	h := NewWidgetHandler(Deps{
+		DB:                    db,
+		Wallet:                monero.NewClientHolder(monero.NewClient(srv.URL, "", "")),
+		Price:                 fakePrice{},
+		HostURL:               "http://example.test",
+		RequiredConfirmations: 10,
+		TransactionExpiry:     time.Hour,
+		Log:                   zerolog.Nop(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/widget/"+widget.ID, nil)
+	req.SetPathValue("widgetID", widget.ID)
+	rec := httptest.NewRecorder()
+	h.Home(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	re := regexp.MustCompile(`name="idempotency_key" value="([0-9a-f]{64})"`)
+	m := re.FindStringSubmatch(rec.Body.String())
+	if m == nil {
+		t.Fatalf("idempotency token missing from widget page")
+	}
+
+	post := postDonation(t, h, widget.ID, url.Values{"amount": {"0.1"}, "idempotency_key": {m[1]}})
+	if post.Code != http.StatusOK {
+		t.Fatalf("post status = %d", post.Code)
 	}
 }
