@@ -98,7 +98,9 @@ func NewRouter(d Deps) *chi.Mux {
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(apiAuthFailureLimit(d.TrustProxy, apiAuthFailuresPerMinute, apiAuthFailureWindow, d.Log))
 		r.Use(apiAuth.RequireAPIKey)
+		r.Use(apiKeyRateLimit(apiKeyRequestsPerMinute, apiKeyRateWindow, d.Log))
 		r.Get("/widgets", api.ListWidgets)
 		r.Post("/widgets", api.CreateWidget)
 		r.Get("/widgets/{id}", api.GetWidget)

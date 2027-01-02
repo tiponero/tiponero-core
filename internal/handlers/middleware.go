@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/tiponero/tiponero-core/internal/auth"
 )
 
 const csrfCookieName = "tiponero_csrf"
@@ -101,20 +102,25 @@ func newRateLimiter() *rateLimiter {
 	return &rateLimiter{buckets: make(map[string]*rateBucket), lastGC: time.Now()}
 }
 
+func (l *rateLimiter) gcLocked(now time.Time) {
+	if now.Sub(l.lastGC) <= 10*time.Minute {
+		return
+	}
+	for k, b := range l.buckets {
+		if now.After(b.reset) {
+			delete(l.buckets, k)
+		}
+	}
+	l.lastGC = now
+}
+
 func (l *rateLimiter) allow(key string, limit int, window time.Duration) bool {
 	now := time.Now()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if now.Sub(l.lastGC) > 10*time.Minute {
-		for k, b := range l.buckets {
-			if now.After(b.reset) {
-				delete(l.buckets, k)
-			}
-		}
-		l.lastGC = now
-	}
+	l.gcLocked(now)
 
 	b, ok := l.buckets[key]
 	if !ok || now.After(b.reset) {
@@ -126,6 +132,41 @@ func (l *rateLimiter) allow(key string, limit int, window time.Duration) bool {
 	}
 	b.count++
 	return true
+}
+
+// exceeded reports whether key already reached limit in its current window. It
+// does not count this call.
+func (l *rateLimiter) exceeded(key string, limit int) bool {
+	now := time.Now()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.gcLocked(now)
+
+	b, ok := l.buckets[key]
+	if !ok || now.After(b.reset) {
+		return false
+	}
+	return b.count >= limit
+}
+
+// recordFailure counts one failure for key. The window starts at the first
+// failure and does not extend on later failures.
+func (l *rateLimiter) recordFailure(key string, window time.Duration) {
+	now := time.Now()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.gcLocked(now)
+
+	b, ok := l.buckets[key]
+	if !ok || now.After(b.reset) {
+		l.buckets[key] = &rateBucket{count: 1, reset: now.Add(window)}
+		return
+	}
+	b.count++
 }
 
 var globalLimiter = newRateLimiter()
@@ -152,13 +193,74 @@ func rateLimit(trustProxy bool, log zerolog.Logger) func(http.Handler) http.Hand
 	}
 }
 
+const (
+	apiKeyRequestsPerMinute  = 240
+	apiKeyRateWindow         = time.Minute
+	apiAuthFailuresPerMinute = 60
+	apiAuthFailureWindow     = time.Minute
+)
+
+// apiKeyRateLimit limits each authenticated API key on its own bucket. It runs
+// after RequireAPIKey, which puts the key ID in the context.
+func apiKeyRateLimit(limit int, window time.Duration, log zerolog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			keyID := auth.KeyIDFromContext(r.Context())
+			if keyID == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !globalLimiter.allow("api-key|"+keyID, limit, window) {
+				log.Warn().Str("api_key_id", keyID).Msg("api key rate limit exceeded")
+				w.Header().Set("Retry-After", strconv.Itoa(int(window.Seconds())))
+				apiError(w, http.StatusTooManyRequests, "rate limit exceeded")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// statusRecorder keeps the status code that the wrapped handler wrote.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+// apiAuthFailureLimit allows a limited number of failed API authentications
+// per IP. A valid key never consumes the budget. It wraps RequireAPIKey and
+// stops the bcrypt work of a key guessing flood.
+func apiAuthFailureLimit(trustProxy bool, limit int, window time.Duration, log zerolog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := clientIP(r, trustProxy)
+			bucket := "api-auth-fail|" + ip
+			if globalLimiter.exceeded(bucket, limit) {
+				log.Warn().Str("ip", ip).Msg("api authentication failure limit exceeded")
+				w.Header().Set("Retry-After", strconv.Itoa(int(window.Seconds())))
+				apiError(w, http.StatusTooManyRequests, "too many failed authentication attempts")
+				return
+			}
+
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, r)
+			if rec.status == http.StatusUnauthorized {
+				globalLimiter.recordFailure(bucket, window)
+			}
+		})
+	}
+}
+
 func rateClass(r *http.Request) (int, time.Duration) {
 	path := r.URL.Path
 	switch {
 	case path == "/admin/login" || path == "/admin/login/totp":
 		return 10, time.Minute
-	case strings.HasPrefix(path, "/api/v1/"):
-		return 240, time.Minute
 	case strings.HasPrefix(path, "/widget/") && r.Method == http.MethodPost:
 		return 60, time.Minute
 	case strings.HasPrefix(path, "/admin"):
@@ -172,8 +274,6 @@ func rateKey(r *http.Request) string {
 	switch {
 	case r.URL.Path == "/admin/login":
 		return "login"
-	case strings.HasPrefix(r.URL.Path, "/api/v1/"):
-		return "api"
 	case strings.HasPrefix(r.URL.Path, "/widget/") && r.Method == http.MethodPost:
 		return "widget-create"
 	default:
