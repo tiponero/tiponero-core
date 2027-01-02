@@ -112,31 +112,31 @@ func toWidgetJSON(w *database.Widget) widgetJSON {
 }
 
 type transactionJSON struct {
-	ID                    string  `json:"id"`
-	WidgetID              string  `json:"widget_id"`
-	Subaddress            string  `json:"subaddress"`
-	Amount                int64   `json:"amount"`
-	AmountXMR             string  `json:"amount_xmr"`
-	ReceivedAmount        int64   `json:"received_amount"`
-	ReceivedAmountXMR     string  `json:"received_amount_xmr"`
-	FiatAmount            float64 `json:"fiat_amount"`
-	FiatCurrency          string  `json:"fiat_currency"`
-	Status                string  `json:"status"`
-	Confirmations         int     `json:"confirmations"`
-	IsPayment             bool    `json:"is_payment"`
-	DonorName             string  `json:"donor_name"`
-	Note                  string  `json:"note"`
-	TxHash                string  `json:"tx_hash"`
-	Description           string  `json:"description"`
-	RedirectURL           string  `json:"redirect_url"`
+	ID                    string          `json:"id"`
+	WidgetID              string          `json:"widget_id"`
+	Subaddress            string          `json:"subaddress"`
+	Amount                int64           `json:"amount"`
+	AmountXMR             string          `json:"amount_xmr"`
+	ReceivedAmount        int64           `json:"received_amount"`
+	ReceivedAmountXMR     string          `json:"received_amount_xmr"`
+	FiatAmount            float64         `json:"fiat_amount"`
+	FiatCurrency          string          `json:"fiat_currency"`
+	Status                string          `json:"status"`
+	Confirmations         int             `json:"confirmations"`
+	IsPayment             bool            `json:"is_payment"`
+	DonorName             string          `json:"donor_name"`
+	Note                  string          `json:"note"`
+	TxHash                string          `json:"tx_hash"`
+	Description           string          `json:"description"`
+	RedirectURL           string          `json:"redirect_url"`
 	ConfirmationsRequired *int            `json:"confirmations_required"`
 	RemainingAmount       int64           `json:"remaining_amount"`
 	IsTest                bool            `json:"is_test"`
 	Metadata              json.RawMessage `json:"metadata,omitempty"`
 	CreatedAt             int64           `json:"created_at"`
-	UpdatedAt             int64   `json:"updated_at"`
-	ConfirmedAt           int64   `json:"confirmed_at"`
-	ExpiresAt             int64   `json:"expires_at"`
+	UpdatedAt             int64           `json:"updated_at"`
+	ConfirmedAt           int64           `json:"confirmed_at"`
+	ExpiresAt             int64           `json:"expires_at"`
 }
 
 func toTransactionJSON(t *database.Transaction) transactionJSON {

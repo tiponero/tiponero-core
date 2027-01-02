@@ -117,7 +117,13 @@ func NewRouter(d Deps) *chi.Mux {
 		r.Delete("/keys/{id}", api.DeleteAPIKey)
 		r.Get("/webhooks", api.ListWebhooks)
 		r.Post("/webhooks", api.CreateWebhook)
+		r.Get("/webhooks/{id}", api.GetWebhook)
+		r.Patch("/webhooks/{id}", api.UpdateWebhook)
 		r.Delete("/webhooks/{id}", api.DeleteWebhook)
+		r.Post("/webhooks/{id}/rotate", api.RotateWebhookSecret)
+		r.Post("/webhooks/{id}/test", api.TestWebhook)
+		r.Get("/deliveries", api.ListDeliveries)
+		r.Post("/deliveries/{id}/retry", api.RetryDelivery)
 	})
 
 	r.Route("/widget", func(r chi.Router) {

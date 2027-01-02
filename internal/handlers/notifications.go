@@ -365,6 +365,13 @@ func (h *AdminHandler) TestChannel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandler) enqueueTest(userID string, kind database.DeliveryKind, targetID string) {
+	if _, err := enqueueTestEvent(h.db, h.hostURL, h.requiredConfirmations, userID, kind, targetID); err != nil {
+		h.log.Error().Err(err).Msg("failed to enqueue test delivery")
+	}
+}
+
+// enqueueTestEvent queues a synthetic webhook.test event for one endpoint.
+func enqueueTestEvent(db *database.DB, hostURL string, requiredConfirmations int, userID string, kind database.DeliveryKind, targetID string) (*database.NotificationDelivery, error) {
 	now := time.Now().Unix()
 	tx := &database.Transaction{
 		ID:          "test-" + randomToken()[:8],
@@ -376,12 +383,12 @@ func (h *AdminHandler) enqueueTest(userID string, kind database.DeliveryKind, ta
 		CreatedAt:   now,
 		ExpiresAt:   now + 3600,
 	}
-	event := services.BuildEvent(tx, database.EventPaymentConfirmed, h.requiredConfirmations, h.hostURL)
+	event := services.BuildEvent(tx, database.EventPaymentConfirmed, requiredConfirmations, hostURL)
 	event.Type = "webhook.test"
 
 	payload, err := json.Marshal(event)
 	if err != nil {
-		return
+		return nil, err
 	}
 
 	delivery := &database.NotificationDelivery{
@@ -395,9 +402,10 @@ func (h *AdminHandler) enqueueTest(userID string, kind database.DeliveryKind, ta
 		NextRetryAt: now,
 		CreatedAt:   now,
 	}
-	if err := database.EnqueueDelivery(h.db, delivery); err != nil {
-		h.log.Error().Err(err).Msg("failed to enqueue test delivery")
+	if err := database.EnqueueDelivery(db, delivery); err != nil {
+		return nil, err
 	}
+	return delivery, nil
 }
 
 func validateEndpointURL(raw string) error {
