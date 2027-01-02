@@ -14,7 +14,7 @@ Tiponero Core stores all state in one SQLite database. This document describes t
 | File | `DATABASE_PATH`, default empty |
 | Journal mode | WAL |
 | Foreign keys | `PRAGMA foreign_keys=ON` after open |
-| Tables | `user`, `widget`, `transaction`, `wallet`, `api_key`, `webhook`, `notification_channel`, `notification_delivery` |
+| Tables | `user`, `widget`, `transaction`, `wallet`, `api_key`, `webhook`, `notification_channel`, `notification_delivery`, `idempotency_key` |
 | Schema owner | `internal/database/sqlite.go` |
 | Migrations | Automatic. `CREATE TABLE IF NOT EXISTS` plus idempotent `ALTER TABLE` on every start |
 
@@ -382,15 +382,18 @@ A transaction from that widget:
 
 `amount` is 0.01 XMR. `fiat_amount` is the XMR price at creation time, not the price at confirmation.
 
-## 11. Notification tables
+## 11. Auxiliary tables
 
 | Table | Purpose |
 |---|---|
 | `webhook` | One row per HTTP endpoint. `secret_enc` holds an AES-256-GCM ciphertext, not a hash, because HMAC signing needs the raw value |
 | `notification_channel` | One row per chat or email destination. `config_enc` holds an encrypted JSON document with the provider credentials |
 | `notification_delivery` | The outbox. One row per delivery attempt chain, with `status`, `attempts`, `response_code`, `last_error`, and `next_retry_at` |
+| `idempotency_key` | One row per client key and scope: `scope` (`user:<id>` or `widget:<id>`), `key`, `request_hash`, `transaction_id`, `created_at`. The primary key is `(scope, key)` |
 
-A delivery is enqueued when a transaction changes state. The worker reads due rows every five seconds, sends them, and updates the row. Delivered rows older than seven days are deleted. Failed rows stay for inspection.
+A delivery is enqueued when a transaction changes state. The delivery rows are inserted in the same database transaction as the state change, so the state and its events commit or roll back together. The worker reads due rows every five seconds, sends them, and updates the row. Delivered rows older than seven days are deleted. Failed rows stay for inspection.
+
+The `idempotency_key` row commits in the same transaction as the payment it names. A request with a stored key and a matching `request_hash` returns the original payment. A different hash returns 422. Rows older than 24 hours are pruned by the delivery worker.
 
 Both endpoint tables store `events` as a comma-separated list. `database.Subscribes` reads it. The valid values are the `Event*` constants in `internal/database/models.go`.
 

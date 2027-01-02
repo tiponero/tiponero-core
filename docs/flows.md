@@ -482,7 +482,7 @@ Rules:
 - A valid request updates `last_used_at` in a background goroutine. The response does not wait for the write.
 - The handler receives the user ID from the key, not from the request body.
 - The API sends no CORS headers. Browser clients on another origin cannot call it.
-- The API allows 240 requests per minute per IP.
+- The API allows 240 requests per minute per API key. Failed authentications are limited to 60 per minute per IP.
 
 Response conventions:
 
@@ -498,6 +498,8 @@ Response conventions:
 `GET /api/v1/transactions` accepts `status`, `page`, and `limit`. The default limit is 20 and the maximum is 100. The response adds a `pagination` object with `page`, `limit`, `total`, and `total_pages`.
 
 Create API keys in the admin settings page. The page shows the raw key once. The maximum lifetime is 365 days.
+
+`POST /api/v1/transactions` accepts an `Idempotency-Key` header of up to 255 characters. A repeat with the same key and body returns the original payment with `Idempotent-Replayed: true`. A repeat with a different body returns 422. Keys are scoped to the user and expire after 24 hours.
 
 ## 10. Admin review and export
 
@@ -567,7 +569,7 @@ The CSV columns are: ID, Type, Amount (XMR), Received (XMR), Fiat Amount, Fiat C
 9. The admin UI and the REST API can both edit a widget. Both paths use the same validation.
 10. The application serves one user. `GetUser()` reads the first row only.
 11. Admin forms carry a CSRF token that matches the `tiponero_csrf` cookie. The session cookie uses `SameSite=Lax`.
-12. A per-IP rate limiter covers login, widget creation, the admin panel, and the API. Set `TRUST_PROXY=true` only behind a proxy you control.
+12. A per-IP rate limiter covers login, widget creation, and the admin panel. The API is rate limited per API key (240 per minute), with a bound of 60 failed authentications per IP per minute. Set `TRUST_PROXY=true` only behind a proxy you control.
 13. The schema migrates on startup. `internal/database/sqlite.go` adds any missing column with an idempotent `ALTER TABLE`.
 14. `get_transfers` returns every transfer of the wallet. The monitor deduplicates by transaction hash and subaddress index, then sums by subaddress.
 15. A chain reorganization can lower the state of an active transaction. A confirmed transaction is no longer polled and keeps its state.
@@ -575,6 +577,7 @@ The CSV columns are: ID, Type, Amount (XMR), Received (XMR), Fiat Amount, Fiat C
 17. A widget delete keeps its transactions and sets `widget_id` to NULL.
 18. The stored `tx_hash` is the hash of the highest-confirmation transfer. If a subaddress has several transfers, the other hashes are not stored.
 19. An open-amount donation has no fiat snapshot because the amount is unknown at creation. The fiat columns stay `0`.
+20. A transaction state change and its queued delivery rows commit in one database transaction.
 
 ## Related documents
 
