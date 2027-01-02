@@ -207,9 +207,6 @@ func (m *PaymentMonitor) updateTransaction(tx database.Transaction, transfer tra
 		return
 	}
 
-	// Emit on every status change, and again on each new partial transfer.
-	// A confirmed row that only gains confirmations stays quiet. The state
-	// change and the queued events commit in one transaction.
 	shouldEmit := statusChanged || newStatus == database.StatusPartial
 	err := m.db.InTx(func(q database.Querier) error {
 		if err := database.UpdateTransactionStatus(q, tx.ID, newStatus, int(transfer.confirmations), transfer.txHash, received); err != nil {

@@ -53,14 +53,18 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	requestHash := ""
+	var idempotency *paymentIdempotency
 	if idempotencyKey != "" {
 		canonical, err := json.Marshal(body)
 		if err != nil {
 			apiError(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
-		requestHash = requestFingerprint(canonical)
+		idempotency = &paymentIdempotency{
+			Scope: "user:" + userID,
+			Key:   idempotencyKey,
+			Hash:  requestFingerprint(canonical),
+		}
 	}
 
 	var widget *database.Widget
@@ -148,9 +152,7 @@ func (h *APIHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		RequiredConfirmations: required,
 		Expiry:                expiry,
 		IsTest:                body.IsTest,
-		IdempotencyScope:      "user:" + userID,
-		IdempotencyKey:        idempotencyKey,
-		RequestHash:           requestHash,
+		Idempotency:           idempotency,
 	})
 	if err != nil {
 		switch {

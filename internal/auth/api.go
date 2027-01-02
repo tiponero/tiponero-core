@@ -17,13 +17,11 @@ type APIKeyAuthenticator struct {
 
 const keyIDKey contextKey = "apiKeyID"
 
-// KeyIDFromContext returns the authenticated API key ID.
 func KeyIDFromContext(ctx context.Context) string {
 	keyID, _ := ctx.Value(keyIDKey).(string)
 	return keyID
 }
 
-// ContextWithKeyID stores the API key ID in the context.
 func ContextWithKeyID(ctx context.Context, keyID string) context.Context {
 	return context.WithValue(ctx, keyIDKey, keyID)
 }

@@ -110,3 +110,46 @@ func TestPruneIdempotencyKeys(t *testing.T) {
 		t.Fatalf("fresh key gone: %v", err)
 	}
 }
+
+func TestIdempotencyKeyExpiresWithoutPrune(t *testing.T) {
+	db := newTestDB(t)
+	user, _ := seedUserAndWidget(t, db)
+	tx := seedTransaction(t, db, user.ID)
+	now := time.Now()
+
+	stale := &IdempotencyKey{
+		Scope:         "user:" + user.ID,
+		Key:           "reused",
+		RequestHash:   "hash-old",
+		TransactionID: tx.ID,
+		CreatedAt:     now.Add(-IdempotencyKeyTTL - time.Minute).Unix(),
+	}
+	if err := db.InTx(func(q Querier) error {
+		return InsertIdempotencyKey(q, stale)
+	}); err != nil {
+		t.Fatalf("InsertIdempotencyKey stale: %v", err)
+	}
+	if _, err := GetIdempotencyKey(db, stale.Scope, stale.Key); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expired key lookup err = %v, want sql.ErrNoRows", err)
+	}
+
+	fresh := &IdempotencyKey{
+		Scope:         stale.Scope,
+		Key:           stale.Key,
+		RequestHash:   "hash-new",
+		TransactionID: tx.ID,
+		CreatedAt:     now.Unix(),
+	}
+	if err := db.InTx(func(q Querier) error {
+		return InsertIdempotencyKey(q, fresh)
+	}); err != nil {
+		t.Fatalf("InsertIdempotencyKey over expired key: %v", err)
+	}
+	got, err := GetIdempotencyKey(db, fresh.Scope, fresh.Key)
+	if err != nil {
+		t.Fatalf("GetIdempotencyKey fresh: %v", err)
+	}
+	if got.RequestHash != "hash-new" {
+		t.Fatalf("request hash = %q, want hash-new", got.RequestHash)
+	}
+}

@@ -134,8 +134,6 @@ func (l *rateLimiter) allow(key string, limit int, window time.Duration) bool {
 	return true
 }
 
-// exceeded reports whether key already reached limit in its current window. It
-// does not count this call.
 func (l *rateLimiter) exceeded(key string, limit int) bool {
 	now := time.Now()
 
@@ -151,8 +149,6 @@ func (l *rateLimiter) exceeded(key string, limit int) bool {
 	return b.count >= limit
 }
 
-// recordFailure counts one failure for key. The window starts at the first
-// failure and does not extend on later failures.
 func (l *rateLimiter) recordFailure(key string, window time.Duration) {
 	now := time.Now()
 
@@ -200,14 +196,13 @@ const (
 	apiAuthFailureWindow     = time.Minute
 )
 
-// apiKeyRateLimit limits each authenticated API key on its own bucket. It runs
-// after RequireAPIKey, which puts the key ID in the context.
 func apiKeyRateLimit(limit int, window time.Duration, log zerolog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			keyID := auth.KeyIDFromContext(r.Context())
 			if keyID == "" {
-				next.ServeHTTP(w, r)
+				log.Error().Msg("api rate limit middleware ran without an authenticated key")
+				apiError(w, http.StatusInternalServerError, "internal server error")
 				return
 			}
 			if !globalLimiter.allow("api-key|"+keyID, limit, window) {
@@ -221,7 +216,6 @@ func apiKeyRateLimit(limit int, window time.Duration, log zerolog.Logger) func(h
 	}
 }
 
-// statusRecorder keeps the status code that the wrapped handler wrote.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
@@ -232,9 +226,6 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-// apiAuthFailureLimit allows a limited number of failed API authentications
-// per IP. A valid key never consumes the budget. It wraps RequireAPIKey and
-// stops the bcrypt work of a key guessing flood.
 func apiAuthFailureLimit(trustProxy bool, limit int, window time.Duration, log zerolog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -10,8 +10,6 @@ type Querier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// Exec, Query, and QueryRow make DB itself a Querier, so a caller outside a
-// transaction passes db to the same functions.
 func (db *DB) Exec(query string, args ...any) (sql.Result, error) {
 	return db.conn.Exec(query, args...)
 }
