@@ -30,6 +30,15 @@ func hasEvent(events, event string) bool {
 	return database.Subscribes(events, event)
 }
 
+func allEventsSelected(events string) bool {
+	for _, e := range database.AllEvents {
+		if !hasEvent(events, e) {
+			return false
+		}
+	}
+	return len(database.AllEvents) > 0
+}
+
 func eventShortName(event string) string {
 	return strings.TrimPrefix(event, "payment.")
 }
@@ -288,12 +297,30 @@ templ summaryCard(label, value, icon string) {
 }
 
 templ eventCheckboxes(selected string) {
-	<div class="space-y-1.5">
+	{{ all := allEventsSelected(selected) }}
+	<div class="space-y-1.5" x-data={ fmt.Sprintf("{ all: %t }", all) }>
 		<p class="text-xs font-mono uppercase tracking-widest text-on-surface-variant">Events</p>
 		<div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+			<label class="flex items-center gap-2 text-xs font-mono text-on-surface-variant">
+				<input
+					type="checkbox"
+					checked?={ all }
+					x-model="all"
+					x-on:change="$root.querySelectorAll('input[name=events]').forEach(function (cb) { cb.checked = $event.target.checked })"
+					class="accent-primary-container"
+				/>
+				all
+			</label>
 			for _, e := range database.AllEvents {
 				<label class="flex items-center gap-2 text-xs font-mono text-on-surface-variant">
-					<input type="checkbox" name="events" value={ e } checked?={ hasEvent(selected, e) } class="accent-primary-container"/>
+					<input
+						type="checkbox"
+						name="events"
+						value={ e }
+						checked?={ hasEvent(selected, e) }
+						x-on:change="all = Array.from($root.querySelectorAll('input[name=events]')).every(function (cb) { return cb.checked })"
+						class="accent-primary-container"
+					/>
 					{ eventShortName(e) }
 				</label>
 			}
