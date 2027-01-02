@@ -151,3 +151,23 @@ func TestRequireAPIKeySetsKeyIDInContext(t *testing.T) {
 		t.Fatalf("user id in context = %q, want %q", gotUserID, env.user.ID)
 	}
 }
+
+func TestAPIKeyRateLimitFailsClosedWithoutKeyID(t *testing.T) {
+	called := false
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	})
+	h := apiKeyRateLimit(2, time.Minute, zerolog.Nop())(ok)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/widgets", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if called {
+		t.Fatal("handler ran without an authenticated key ID")
+	}
+}

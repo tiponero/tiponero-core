@@ -132,7 +132,6 @@ func (db *DB) DeleteWebhook(id, userID string) error {
 		if _, err := q.Exec(`DELETE FROM webhook WHERE id = ? AND user_id = ?`, id, userID); err != nil {
 			return err
 		}
-		// Stop retrying deliveries for a webhook that no longer exists.
 		_, err := q.Exec(
 			`UPDATE notification_delivery SET status = ?, last_error = ?
 			 WHERE kind = ? AND target_id = ? AND user_id = ? AND status = ?`,

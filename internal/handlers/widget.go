@@ -132,9 +132,13 @@ func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request
 	donorName := r.FormValue("donor_name")
 	note := r.FormValue("note")
 	idempotencyKey := strings.TrimSpace(r.FormValue("idempotency_key"))
-	requestHash := ""
+	var idempotency *paymentIdempotency
 	if idempotencyKey != "" {
-		requestHash = requestFingerprint([]byte(fmt.Sprintf("amount=%d\ndonor=%s\nnote=%s", amountRequested, donorName, note)))
+		idempotency = &paymentIdempotency{
+			Scope: "widget:" + widgetID,
+			Key:   idempotencyKey,
+			Hash:  requestFingerprint([]byte(fmt.Sprintf("amount=%d\ndonor=%s\nnote=%s", amountRequested, donorName, note))),
+		}
 	}
 
 	tx, _, err := createPayment(h.db, h.wallet, h.dispatcher, paymentRequest{
@@ -149,9 +153,7 @@ func (h *WidgetHandler) CreateTransaction(w http.ResponseWriter, r *http.Request
 		ConfirmationsRequired: &required,
 		RequiredConfirmations: required,
 		Expiry:                h.transactionExpiry,
-		IdempotencyScope:      "widget:" + widgetID,
-		IdempotencyKey:        idempotencyKey,
-		RequestHash:           requestHash,
+		Idempotency:           idempotency,
 	})
 	if err != nil {
 		switch {

@@ -370,7 +370,6 @@ func (h *AdminHandler) enqueueTest(userID string, kind database.DeliveryKind, ta
 	}
 }
 
-// enqueueTestEvent queues a synthetic webhook.test event for one endpoint.
 func enqueueTestEvent(db *database.DB, hostURL string, requiredConfirmations int, userID string, kind database.DeliveryKind, targetID string) (*database.NotificationDelivery, error) {
 	now := time.Now().Unix()
 	tx := &database.Transaction{
